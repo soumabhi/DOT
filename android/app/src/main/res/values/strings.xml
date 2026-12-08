@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">DOT</string>
+    <string name="auto_setup_name">Call Recorder setup</string>
+    <string name="auto_setup_about">Presses the setup buttons in phone Settings for you, only while you run Start. You can turn it off after setup.</string>
+</resources>
