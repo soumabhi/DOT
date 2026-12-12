@@ -6,6 +6,7 @@ import {
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
+  Bookmark,
   Download,
   FileText,
   Mic,
@@ -20,14 +21,20 @@ import {
   Trash2,
 } from 'lucide-react-native';
 import { CR, onEvent, usePlayer, type Recording } from '../native/CallRecorder';
-import { Avatar, Badge, Button, Card, Header, IconButton, Input, Screen, T } from '../ui/components';
+import { Avatar, Badge, Button, Card, Header, IconButton, Input, Screen, Sheet, T } from '../ui/components';
 import Waveform from '../ui/Waveform';
 import { bytes, duration, fullDate, MODE_LABEL } from '../ui/format';
 import { space, useTheme } from '../ui/theme';
 import { useUi } from '../ui/prefs';
 import { getCall, getSettings, type CallRecord } from '../services/storage';
+import { transcribeCall } from '../services/transcribe';
+import { dealEvidence } from '../services/summarize';
 import { canUseSpeech, speechProvider } from '../services/voiceInput';
 import { identifyCallSpeakers, nameCallSpeakers, onCallUpdated, processCall } from '../services/pipeline';
+
+import { exportTranscript, type TranscriptFormat } from '../services/transcriptExport';
+
+type ComparisonEngine = 'Shruti Hindi' | 'Sarvam' | 'Gemini';
 
 const SPEEDS = [1, 1.25, 1.5, 2];
 
@@ -64,7 +71,12 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
   const [speakerProviderName, setSpeakerProviderName] = useState('Sarvam Batch');
   const [speakerProgress, setSpeakerProgress] = useState('');
   const [startingTranscript, setStartingTranscript] = useState(false);
-  const [transcriptView, setTranscriptView] = useState<'Transcript' | 'Summary' | 'Cleaned'>('Transcript');
+  const [transcriptView, setTranscriptView] = useState<'Transcript' | 'Summary' | 'Cleaned' | 'Compare'>('Transcript');
+  const [comparison, setComparison] = useState<Partial<Record<ComparisonEngine, string>>>({});
+  const [comparisonBusy, setComparisonBusy] = useState<ComparisonEngine | null>(null);
+  const [comparisonProgress, setComparisonProgress] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [tag, setTag] = useState('');
   const [transcriptQuery, setTranscriptQuery] = useState('');
   const player = usePlayer();
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -77,6 +89,10 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
   useEffect(() => {
     setTranscriptView('Transcript');
     setTranscriptQuery('');
+    setComparison({});
+    setComparisonBusy(null);
+    setTag('');
+    setExportOpen(false);
     const load = () =>
       CR.list().then(list => {
         const r = list.find(x => x.id === id) ?? null;
@@ -210,6 +226,30 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
         positionMs < (segment.endMs ?? segments[index + 1]?.startMs ?? durationMs))
       : -1;
     const rawText = ai?.transcript ?? '';
+    const evidence = dealEvidence(rawText);
+    const runComparison = async (engine: ComparisonEngine) => {
+      if (comparisonBusy || processing) return;
+      setComparisonBusy(engine);
+      setComparisonProgress('Preparing recording...');
+      try {
+        const settings = await getSettings();
+        if (engine === 'Sarvam' && !settings.sarvamKey.trim()) throw new Error('Add a Sarvam key in Call Config.');
+        if (engine === 'Gemini' && !settings.googleKey.trim()) throw new Error('Add a Gemini key in Call Config.');
+        const audio = await CR.toWav16k(id);
+        const result = await transcribeCall(audio, {
+          ...settings,
+          sttMode: engine === 'Shruti Hindi' ? 'device' : 'cloud',
+          aiEngine: engine === 'Gemini' ? 'google' : engine === 'Sarvam' ? 'sarvam' : 'local',
+          speechLanguage: 'hi',
+          ...(engine === 'Sarvam' ? { googleKey: '' } : {}),
+        }, setComparisonProgress);
+        setComparison(previous => ({ ...previous, [engine]: result.text || 'No speech recognized.' }));
+      } catch (error) {
+        Alert.alert('Comparison failed', error instanceof Error ? error.message : 'Could not transcribe this recording.');
+      } finally {
+        setComparisonBusy(null);
+      }
+    };
     const paragraphs = rawText.split(/\n+/).filter(line => line.trim() && matches(line));
     const shareTranscript = async () => {
       const text = segments.length ? segments.map(segment => {
@@ -222,9 +262,19 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
         Alert.alert('Could not share transcript');
       }
     };
+    const formats: TranscriptFormat[] = ['txt', 'md', 'json'];
+    if (segments.some(segment => segment.text.trim() && Number.isFinite(segment.startMs))) formats.push('srt', 'vtt');
+    const shareFile = async (format: TranscriptFormat) => {
+      setExportOpen(false);
+      try {
+        await CR.shareTranscript(format, exportTranscript(format, rawText, segments, ai?.speakerNames, durationMs));
+      } catch {
+        Alert.alert('Could not export transcript');
+      }
+    };
     const views = ai?.ai?.cleanedTranscript
-      ? (['Transcript', 'Summary', 'Cleaned'] as const)
-      : (['Transcript', 'Summary'] as const);
+      ? (['Transcript', 'Summary', 'Cleaned', 'Compare'] as const)
+      : (['Transcript', 'Summary', 'Compare'] as const);
     return (
       <Screen scrollTitle="Transcript">
         <Header title="Transcript" subtitle={rec.displayName} onBack={() => onTranscriptChange(false)} BackIcon={ArrowLeft} />
@@ -298,7 +348,31 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                         onPress={() => onReminder({ recordingId: id, title: ai.ai?.followUp.slice(0, 200) ?? '', phrase: ai.ai?.followUp, referenceTime: rec.startedAt })} />
                     </>
                   ) : null}
+                  {!!evidence.length && (
+                    <Card>
+                      <T v="label" color={p.sub}>Amounts, deal terms and meetings in the transcript</T>
+                      {evidence.map((line, index) => <T key={index} v="body" selectable>{line}</T>)}
+                    </Card>
+                  )}
                   {!ai.summaryText && !ai.ai ? <T v="body" color={p.sub}>No summary available yet.</T> : null}
+                </>
+              ) : transcriptView === 'Compare' ? (
+                <>
+                  <T v="body" color={p.sub}>Run another transcription on this recording. Your saved transcript stays available.</T>
+                  {(['Shruti Hindi', 'Sarvam', 'Gemini'] as const).map(engine => (
+                    <Card key={engine}>
+                      <Button title={`Try ${engine}`} kind="secondary" disabled={!!comparisonBusy || processing}
+                        onPress={() => {
+                          if (engine === 'Shruti Hindi') void runComparison(engine);
+                          else Alert.alert(`Send recording to ${engine}?`, 'This sends the recording to the selected provider and may use API credits.', [
+                            { text: 'Cancel', style: 'cancel' },
+                            { text: 'Transcribe', onPress: () => { void runComparison(engine); } },
+                          ]);
+                        }} />
+                      {comparisonBusy === engine ? <T v="caption" color={p.sub}>{comparisonProgress}</T> : null}
+                      {comparison[engine] ? <T v="body" selectable>{comparison[engine]}</T> : null}
+                    </Card>
+                  ))}
                 </>
               ) : transcriptView === 'Cleaned' && ai.ai?.cleanedTranscript ? (
                 <Card>
@@ -312,7 +386,7 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                       <Input accessibilityLabel="Search this transcript" placeholder="Search transcript"
                         value={transcriptQuery} onChangeText={setTranscriptQuery} />
                     </View>
-                    <IconButton Icon={Share2} label="Share full transcript" onPress={shareTranscript} size={22} />
+                    <IconButton Icon={Share2} label="Share or export transcript" onPress={() => setExportOpen(true)} size={22} />
                   </View>
                   {ai.transcriptEngine ? <T v="caption" color={p.sub}>{ai.transcriptEngine}</T> : null}
                   {speakerProgress ? <View style={st.row}><ActivityIndicator color={p.primary} /><T v="caption" color={p.sub}>{speakerProgress}</T></View> : null}
@@ -350,9 +424,39 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
             </>
           ) : null}
         </View>
+        <Sheet visible={exportOpen} onClose={() => setExportOpen(false)} title="Export transcript">
+          <View style={st.transcriptBody}>
+            <Button title="Share as message" kind="secondary" onPress={() => {
+              setExportOpen(false);
+              void shareTranscript();
+            }} />
+            <View style={st.reviewTabs}>
+              {formats.map(format => (
+                <Button key={format} title={format.toUpperCase()} kind="secondary" onPress={() => shareFile(format)} />
+              ))}
+            </View>
+          </View>
+        </Sheet>
       </Screen>
     );
   }
+
+  const saveMarkers = async (patch: { tags?: string[]; bookmarks?: number[] }) => {
+    try {
+      const updated = await CR.update(id, patch);
+      if (!updated) throw new Error('Recording missing');
+      setRec(updated);
+      return true;
+    } catch {
+      Alert.alert('Could not update recording');
+      return false;
+    }
+  };
+  const addTag = async () => {
+    const next = tag.trim();
+    if (!next || rec.tags?.some(item => item.toLowerCase() === next.toLowerCase())) return;
+    if (await saveMarkers({ tags: [...(rec.tags ?? []), next] })) setTag('');
+  };
 
   return (
     <Screen scrollTitle="Player">
@@ -437,10 +541,50 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
       </Card>
 
       <Card>
+        <T v="label" color={p.sub}>Bookmarks</T>
+        <Button title={`Bookmark ${duration(positionMs)}`} Icon={Bookmark} kind="secondary" disabled={!durationMs}
+          onPress={() => {
+            const mark = Math.min(Math.floor(positionMs / 1000) * 1000, Math.max(0, durationMs - 1));
+            if (!rec.bookmarks?.includes(mark)) {
+              void saveMarkers({ bookmarks: [...(rec.bookmarks ?? []), mark].sort((a, b) => a - b) });
+            }
+          }} />
+        {rec.bookmarks?.map(mark => (
+          <View key={mark} style={st.transcriptToolbar}>
+            <Button title={duration(mark)} Icon={Play} kind="secondary"
+              onPress={() => CR.play(id, mark, speed).catch(() => Alert.alert('Cannot play recording'))} />
+            <IconButton Icon={Trash2} label={`Remove bookmark at ${duration(mark)}`} size={20}
+              onPress={() => saveMarkers({ bookmarks: rec.bookmarks?.filter(item => item !== mark) })} />
+          </View>
+        ))}
+      </Card>
+      <Card>
+        <T v="label" color={p.sub}>Tags</T>
+        <View style={st.transcriptToolbar}>
+          <View style={st.reviewWaveform}>
+            <Input accessibilityLabel="New tag" placeholder="Add a tag" maxLength={36} value={tag}
+              onChangeText={setTag} onSubmitEditing={addTag} />
+          </View>
+          <Button title="Add" kind="secondary" disabled={!tag.trim()} onPress={addTag} />
+        </View>
+        <View style={st.reviewTabs}>
+          {rec.tags?.map(item => (
+            <Button key={item} title={item} kind="secondary" onPress={() => Alert.alert('Remove tag?', item, [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Remove', style: 'destructive', onPress: () => saveMarkers({ tags: rec.tags?.filter(value => value !== item) }) },
+            ])} />
+          ))}
+        </View>
+      </Card>
+
+      <Card>
         <T v="label" color={p.sub}>DETAILS</T>
         <View style={[st.row, { flexWrap: 'wrap' }]}>
-          <Badge label={MODE_LABEL[rec.captureMode] ?? rec.captureMode} tone={rec.oneSided ? p.warn : p.ok} />
-          {rec.oneSided ? <Badge label="One side captured" tone={p.warn} /> : null}
+          <Badge label={MODE_LABEL[rec.captureMode] ?? rec.captureMode} tone={rec.oneSided || rec.silentYou || rec.silentCaller ? p.warn : p.sub} />
+          {rec.silentYou && rec.silentCaller ? <Badge label="Both channels silent" tone={p.warn} />
+            : rec.oneSided ? <Badge label="One side captured" tone={p.warn} />
+            : rec.direction !== 'manual' && rec.captureMode === 'stereo' && rec.silentYou === false && rec.silentCaller === false
+              ? <Badge label="Signal on both channels" tone={p.ok} /> : null}
           <Badge label={rec.codecLabel} tone={p.primary} />
           <Badge label={`${rec.sampleRate / 1000} kHz`} />
           <Badge label={rec.channels === 2 ? 'Stereo' : 'Mono'} />

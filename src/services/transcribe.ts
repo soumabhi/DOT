@@ -117,7 +117,7 @@ export async function transcribeCall(
         }
       }
       const result = useCloud
-        ? await transcribeWithSarvam(settings.sarvamKey, input)
+        ? await transcribeWithSarvam(settings.sarvamKey.trim(), input, undefined, 'codemix')
         : { text: (await engine!.transcribeFile(input)).text, segments: [] };
       const offset = i * CHUNK_SECONDS * 1000;
       if (result.text.trim()) {

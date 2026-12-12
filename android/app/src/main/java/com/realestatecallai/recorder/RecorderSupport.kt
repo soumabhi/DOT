@@ -103,6 +103,13 @@ object Notifs {
         val share = Intent.createChooser(Exporter.shareIntent(ctx, file), "Share recording").apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
+        val captureIssue = when {
+            entry.optBoolean("silentYou") && entry.optBoolean("silentCaller") -> "Both channels were silent."
+            entry.optBoolean("silentCaller") -> "The caller channel was silent."
+            entry.optBoolean("silentYou") -> "Your channel was silent."
+            entry.optBoolean("oneSided") -> "One side only."
+            else -> null
+        }
         val n = NotificationCompat.Builder(ctx, if (offerTranscript) CH_TRANSCRIPTION else CH_SAVED)
             .setSmallIcon(R.drawable.ic_stat_record)
             .setContentTitle("Saved · ${entry.optString("displayName")}")
@@ -117,7 +124,7 @@ object Notifs {
             val question = if (entry.optString("direction") == "manual")
                 "Transcribe this voice note?" else "Do you want to transcribe this call?"
             n.setContentTitle(question)
-                .setContentText("Recording saved. Tap to review.")
+                .setContentText(captureIssue ?: "Recording saved. Tap to review.")
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .addAction(0, "Review transcription", openApp(ctx, "transcript:$id"))
@@ -187,6 +194,10 @@ object Exporter {
         "ogg" -> "audio/ogg"
         "amr" -> "audio/amr"
         "wav" -> "audio/wav"
+        "txt", "srt" -> "text/plain"
+        "md" -> "text/markdown"
+        "vtt" -> "text/vtt"
+        "json" -> "application/json"
         else -> "audio/*"
     }
 

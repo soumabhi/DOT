@@ -63,11 +63,11 @@ object RecordingRepository {
         notifyChanged()
     }
 
-    /** Merges allowed user-editable fields (starred, note, displayName). */
+    /** Merges allowed user-editable fields from the recording metadata. */
     fun update(ctx: Context, id: String, patch: JSONObject): JSONObject? {
         val result = synchronized(this) {
             val e = items(ctx).firstOrNull { it.optString("id") == id } ?: return null
-            for (k in listOf("starred", "note", "displayName", "exportedUri", "contactName")) {
+            for (k in listOf("starred", "note", "displayName", "exportedUri", "contactName", "bookmarks", "tags")) {
                 if (patch.has(k)) e.put(k, patch.get(k))
             }
             persist(ctx)

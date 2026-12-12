@@ -26,6 +26,8 @@ export type Recording = {
   silentYou: boolean;
   silentCaller: boolean;
   starred: boolean;
+  bookmarks?: number[];
+  tags?: string[];
   note: string;
   exportedUri?: string;
 };
@@ -144,12 +146,14 @@ export const CR = {
   discard: () => N.discard(),
   live: () => j<Live>(N.live()),
   list: () => j<Recording[]>(N.list()),
-  update: (id: string, patch: Partial<Pick<Recording, 'starred' | 'note' | 'displayName'>>) =>
+  update: (id: string, patch: Partial<Pick<Recording, 'starred' | 'note' | 'displayName' | 'bookmarks' | 'tags'>>) =>
     j<Recording>(N.update(id, JSON.stringify(patch))),
   remove: (ids: string[]): Promise<number> => N.remove(JSON.stringify(ids)),
   exportToMusic: (id: string): Promise<string> => N.exportToMusic(id),
   exportAll: (): Promise<number> => N.exportAll(),
+  confirmDeviceUnlock: (): Promise<boolean> => N.confirmDeviceUnlock(),
   share: (id: string) => N.share(id),
+  shareTranscript: (format: string, text: string): Promise<boolean> => N.shareTranscript(format, text),
   openWith: (id: string) => N.openWith(id),
   waveform: (id: string, buckets: number) => j<number[]>(N.waveform(id, buckets)),
   toWav16k: (id: string): Promise<string> => N.toWav16k(id),

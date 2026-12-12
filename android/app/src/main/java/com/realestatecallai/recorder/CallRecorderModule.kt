@@ -1,6 +1,8 @@
 package com.realestatecallai.recorder
 
 import android.Manifest
+import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
@@ -88,7 +90,42 @@ class CallRecorderModule(private val ctx: ReactApplicationContext) :
     }
     private val repoListener: () -> Unit = { emit("recordingsChanged", "{}") }
     private val promptListener: () -> Unit = { emit("promptChanged", "{}") }
+    private var unlockRequest: Promise? = null
+    private val unlockRequestCode = 7364
+
+    @ReactMethod
+    @Suppress("DEPRECATION")
+    fun confirmDeviceUnlock(promise: Promise) {
+        main.post {
+            if (unlockRequest != null) {
+                promise.reject("UNLOCK_BUSY", "An unlock prompt is already open.")
+                return@post
+            }
+            val activity = ctx.currentActivity
+            val keyguard = ctx.getSystemService(KeyguardManager::class.java)
+            val intent = keyguard?.createConfirmDeviceCredentialIntent("Unlock DOT", null)
+            if (activity == null || intent == null) {
+                promise.reject("UNLOCK_UNAVAILABLE", "Set a screen lock in Android Settings to unlock DOT.")
+                return@post
+            }
+            try {
+                unlockRequest = promise
+                activity.startActivityForResult(intent, unlockRequestCode)
+            } catch (error: Exception) {
+                unlockRequest = null
+                promise.reject("UNLOCK_FAILED", error)
+            }
+        }
+    }
+
     private val notificationListener = object : BaseActivityEventListener() {
+        override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+            if (requestCode != unlockRequestCode) return
+            val pending = unlockRequest
+            unlockRequest = null
+            pending?.resolve(resultCode == Activity.RESULT_OK)
+        }
+
         override fun onNewIntent(intent: Intent) {
             if (intent.hasExtra(MainActivity.EXTRA_OPEN_RECORDING)) emit("recordingNotificationOpened", "{}")
         }
@@ -326,6 +363,20 @@ class CallRecorderModule(private val ctx: ReactApplicationContext) :
         val chooser = Intent.createChooser(Exporter.shareIntent(ctx, fileOf(id)), "Share recording")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(chooser)
+        true
+    }
+
+    @ReactMethod fun shareTranscript(format: String, text: String, promise: Promise) = bg(promise) {
+        require(format in setOf("txt", "md", "srt", "vtt", "json")) { "Unsupported transcript format" }
+        val directory = File(ctx.cacheDir, "transcript-exports").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        directory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        val file = File.createTempFile("DOT-transcript-", ".$format", directory)
+        file.writeText(text)
+        val intent = Exporter.shareIntent(ctx, file).apply {
+            clipData = android.content.ClipData.newRawUri(file.name, Exporter.contentUri(ctx, file))
+        }
+        ctx.startActivity(Intent.createChooser(intent, "Export transcript").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     }
 

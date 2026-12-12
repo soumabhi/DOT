@@ -45,13 +45,22 @@ export async function transcribeWithShruti(path: string, settings: Settings, sig
 export async function transcribeQuestion(path: string, settings: Settings, signal: AbortSignal) {
   if (settings.sttMode !== 'cloud') {
     try {
-      const local = await transcribeWithShruti(path, settings, signal);
+      const spokenLanguage = settings.speechLanguage === 'auto' ? 'hi' : settings.speechLanguage;
+      const local = await transcribeWithShruti(path, { ...settings, speechLanguage: spokenLanguage }, signal);
       if (local.text || settings.sttMode === 'device') return local.text;
     } catch (error) {
       if (signal.aborted || settings.sttMode === 'device') throw error;
     }
   }
   const provider = speechProvider(settings);
+  if (provider && settings.sarvamKey.trim() && ['auto', 'hi'].includes(settings.speechLanguage)) {
+    try {
+      const mixed = await transcribeWithSarvam(settings.sarvamKey.trim(), path, signal, 'codemix');
+      if (mixed.text.trim() || provider === 'sarvam') return mixed.text;
+    } catch (error) {
+      if (signal.aborted || provider === 'sarvam') throw error;
+    }
+  }
   if (provider === 'google') return (await transcribeWithGoogle(settings.googleKey, path, { question: true, signal })).text;
   if (provider === 'sarvam') return (await transcribeWithSarvam(settings.sarvamKey.trim(), path, signal, 'codemix')).text;
   throw new Error('Connect Gemini or Sarvam in Settings → Cloud AI.');

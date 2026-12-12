@@ -402,6 +402,32 @@ export default function App() {
   const scheme = useColorScheme();
   const [prefs, setPrefs] = useState<UiPrefs>(DEFAULT_UI);
   const [loaded, setLoaded] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState('');
+
+  useEffect(() => {
+    if (!prefs.appLock) {
+      setUnlocked(false);
+      return;
+    }
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'background') setUnlocked(false);
+    });
+    return () => subscription.remove();
+  }, [prefs.appLock]);
+
+  const unlock = async () => {
+    setUnlockError('');
+    setUnlocking(true);
+    try {
+      if (await CR.confirmDeviceUnlock()) setUnlocked(true);
+    } catch (error) {
+      setUnlockError(error instanceof Error ? error.message : 'Could not open the Android unlock prompt.');
+    } finally {
+      setUnlocking(false);
+    }
+  };
 
   useEffect(() => {
     loadUi().then(v => {
@@ -425,7 +451,14 @@ export default function App() {
         <UiContext.Provider value={{ prefs, set }}>
           <StatusBar barStyle={palette.dark ? 'light-content' : 'dark-content'} backgroundColor={palette.bg} />
           <SafeAreaView style={[styles.fill, { backgroundColor: palette.bg }]} edges={['top', 'bottom', 'left', 'right']}>
-            {loaded ? <Main /> : null}
+            {loaded && (!prefs.appLock || unlocked) ? <Main /> : null}
+            {loaded && prefs.appLock && !unlocked ? (
+              <View style={[styles.fill, styles.center, styles.locked]}>
+                <T v="heading">DOT is locked</T>
+                {unlockError ? <T v="body" color={palette.sub}>{unlockError}</T> : null}
+                <Button title={unlocking ? 'Opening Android lock?' : 'Unlock DOT'} disabled={unlocking} onPress={unlock} />
+              </View>
+            ) : null}
           </SafeAreaView>
         </UiContext.Provider>
       </ThemeContext.Provider>
@@ -435,6 +468,7 @@ export default function App() {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  locked: { gap: space.md, padding: space.lg },
   center: { alignItems: 'center', justifyContent: 'center' },
   transcriptReview: { paddingTop: space.xs, paddingBottom: space.sm, gap: space.lg },
   transcriptRecording: { flexDirection: 'row', alignItems: 'center', gap: space.md,

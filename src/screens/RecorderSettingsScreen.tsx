@@ -248,6 +248,16 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
         <ToggleRow Icon={Vibrate} title="Vibrate when recording starts" value={cfg.vibrateOnStart} onChange={v => update({ vibrateOnStart: v })} />
       </Section>
 
+      <Section title="Privacy">
+        <Button title={prefs.appLock ? 'Disable app lock' : 'Enable app lock'} kind="secondary" onPress={async () => {
+          try {
+            if (await CR.confirmDeviceUnlock()) set({ appLock: !prefs.appLock });
+          } catch {
+            Alert.alert('Screen lock required', 'Set a PIN, pattern, or password in Android Settings.');
+          }
+        }} />
+      </Section>
+
       <Section title="Appearance">
         <View style={styles.field}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>

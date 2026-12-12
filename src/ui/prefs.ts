@@ -4,11 +4,12 @@ import { createContext, useContext } from 'react';
 export type UiPrefs = {
   theme: 'system' | 'light' | 'dark';
   aiEnabled: boolean;
+  appLock: boolean;
   onboarded: boolean;
   promptedForRecorderPermissions: boolean;
 };
 
-export const DEFAULT_UI: UiPrefs = { theme: 'light', aiEnabled: true, onboarded: false, promptedForRecorderPermissions: false };
+export const DEFAULT_UI: UiPrefs = { theme: 'light', aiEnabled: true, appLock: false, onboarded: false, promptedForRecorderPermissions: false };
 const KEY = 'ui.v1';
 
 export async function loadUi(): Promise<UiPrefs> {

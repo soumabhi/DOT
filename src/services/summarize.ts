@@ -7,11 +7,11 @@ export type Summary = {
 };
 
 const BUDGET_RE =
-  /(?:₹|rs\.?|inr)?\s*\d+(?:\.\d+)?\s*(?:lakhs?|lacs?|crores?|cr|k)\b/i;
+  /(?<![\p{L}\p{N}])(?:(?:\u20b9|rs\.?|inr)\s*\d[\d,.]*|\d[\d,.]*\s*(?:lakhs?|lacs?|crores?|karod|cr|k|\u0932\u093e\u0916|\u0915\u0930\u094b\u0921\u093c|\u0915\u0930\u094b\u0921)|(?:one|two|three|four|five|half|ek|do|teen|\u0921\u0947\u0922\u093c|\u090f\u0915|\u0926\u094b|\u0924\u0940\u0928|\u091a\u093e\u0930|\u092a\u093e\u0901\u091a|\u0906\u0927\u093e)\s+(?:lakhs?|crores?|karod|\u0932\u093e\u0916|\u0915\u0930\u094b\u0921\u093c|\u0915\u0930\u094b\u0921))(?![\p{L}\p{N}])/iu;
 const PHONE_RE = /(?:\+91[\s-]?)?[6-9]\d{9}/g;
 const LOCATION_RE = /\b(?:in|at|near|around)\s+([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+){0,2})/g;
 const FOLLOW_UP_RE =
-  /\b(kal|tomorrow|call back|callback|follow[\s-]?up|visit|next week|parso|shaam|subah)\b/i;
+  /\b(kal|tomorrow|call back|callback|follow[\s-]?up|visit|next week|parso|shaam|subah|meeting|meet|payment due)\b/i;
 const INTEREST_RE = /\b(\d+\s*bhk|flat|plot|villa|apartment|site|registry|loan|possession)\b/i;
 
 function splitSentences(text: string): string[] {
@@ -19,6 +19,14 @@ function splitSentences(text: string): string[] {
     .split(/(?<=[.!?।])\s+|\n+/)
     .map(s => s.trim())
     .filter(Boolean);
+}
+
+/** Original lines worth reviewing alongside the generated recap. */
+export function dealEvidence(transcript: string): string[] {
+  return unique(splitSentences(transcript).filter(line =>
+    BUDGET_RE.test(line) ||
+    /\b(?:deal|payment|advance|token|meeting|meet|visit|agreed|confirmed|finali[sz]ed)\b|\u092e\u0940\u091f\u093f\u0902\u0917|\u092d\u0941\u0917\u0924\u093e\u0928|\u0924\u092f \u0939\u0941\u0906|\u092e\u0941\u0932\u093e\u0915\u093e\u0924/iu.test(line),
+  ));
 }
 
 function unique<T>(items: T[]): T[] {
@@ -40,7 +48,7 @@ export function summarize(transcript: string): Summary {
     locations.push(m[1]);
   }
 
-  const followUp = sentences.find(s => FOLLOW_UP_RE.test(s));
+  const followUp = sentences.find(line => FOLLOW_UP_RE.test(line) || /\u092e\u0940\u091f\u093f\u0902\u0917|\u092e\u0941\u0932\u093e\u0915\u093e\u0924|\u0915\u0932 \u092e\u093f\u0932/u.test(line));
   const highlights = sentences.filter(s => INTEREST_RE.test(s)).slice(0, 5);
 
   return {

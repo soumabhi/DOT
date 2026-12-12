@@ -207,7 +207,7 @@ export default function RecordingsScreen({
       if (filter === 'out' && r.direction !== 'out') return false;
       if (filter === 'starred' && !r.starred) return false;
       if (!q) return true;
-      return [r.displayName, r.number, r.note].some(x => x?.toLowerCase().includes(q)) ||
+      return [r.displayName, r.number, r.note, ...(r.tags ?? [])].some(x => x?.toLowerCase().includes(q)) ||
         !!callText.get(r.id)?.some(text => text.includes(q));
     });
     const groups = new Map<string, Recording[]>();
