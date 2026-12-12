@@ -167,7 +167,7 @@ export async function summarizeCall(transcript: string, s: Settings): Promise<Ll
     if (!cloud) return summarizeWithLlm(text, undefined, combined);
     const messages = summaryMessages(text, combined ? Number.MAX_SAFE_INTEGER : limit);
     if (combined) messages[0].content += ' The input contains notes from consecutive parts of one call. Combine them in order and keep distinct amounts and decisions.';
-    return parseSummary(await chatWithSarvam(s.sarvamKey, messages, 4096), combined ? undefined : text);
+    return parseSummary(await chatWithSarvam(s.sarvamKey, messages, 2200, undefined, 'json'), combined ? undefined : text);
   };
   const chunks = meetingNoteSections(transcript, limit);
   if (chunks.length <= 1) return summarizeSection(transcript);

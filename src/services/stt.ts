@@ -36,12 +36,16 @@ export async function chatWithSarvam(
   messages: { role: string; content: string }[],
   maxTokens = 2048,
   signal?: AbortSignal,
+  format?: 'json',
 ): Promise<string> {
   const res = await fetch(`${BASE}/v1/chat/completions`, {
     method: 'POST',
     signal,
     headers: { 'api-subscription-key': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: CHAT_MODEL, messages, max_tokens: maxTokens, temperature: 0.2 }),
+    body: JSON.stringify({
+      model: CHAT_MODEL, messages, max_tokens: maxTokens, temperature: 0.2,
+      ...(format === 'json' ? { reasoning_effort: null, response_format: { type: 'json_object' } } : {}),
+    }),
   });
   if (!res.ok) throw await failure(res);
   const text = (await res.json())?.choices?.[0]?.message?.content;
