@@ -34,17 +34,19 @@ private const val SNOOZE = "dot.reminder.SNOOZE"
 private const val DONE = "dot.reminder.DONE"
 private const val CHANNEL = "dot_reminders"
 
-private class ReminderStore(context: Context) : SQLiteOpenHelper(context, "dot_reminders.db", null, 1) {
+private class ReminderStore(context: Context) : SQLiteOpenHelper(context, "dot_reminders.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE reminders (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, due_at INTEGER NOT NULL,
             recording_id TEXT, exact_requested INTEGER NOT NULL,
-            state TEXT NOT NULL
+            state TEXT NOT NULL, meeting_at INTEGER
         )""")
         db.execSQL("CREATE INDEX reminder_state_due ON reminders(state, due_at)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("ALTER TABLE reminders ADD COLUMN meeting_at INTEGER")
+    }
 
     fun rows(id: String? = null): List<JSONObject> {
         val result = mutableListOf<JSONObject>()
@@ -58,12 +60,13 @@ private class ReminderStore(context: Context) : SQLiteOpenHelper(context, "dot_r
                     put("recordingId", c.getString(3) ?: JSONObject.NULL)
                     put("exact", c.getInt(4) != 0)
                     put("state", c.getString(5))
+                    put("meetingAt", if (c.isNull(6)) JSONObject.NULL else c.getLong(6))
                 })
             }
         return result
     }
 
-    fun save(id: String, title: String, dueAt: Long, recordingId: String?, exact: Boolean) {
+    fun save(id: String, title: String, dueAt: Long, recordingId: String?, exact: Boolean, meetingAt: Long?) {
         val values = ContentValues().apply {
             put("id", id)
             put("title", title)
@@ -71,6 +74,7 @@ private class ReminderStore(context: Context) : SQLiteOpenHelper(context, "dot_r
             put("recording_id", recordingId)
             put("exact_requested", if (exact) 1 else 0)
             put("state", "pending")
+            put("meeting_at", meetingAt)
         }
         check(writableDatabase.insertWithOnConflict("reminders", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
     }
@@ -187,7 +191,8 @@ class ReminderReceiver : BroadcastReceiver() {
                         SNOOZE -> if (state == "fired") {
                             Alerts.clear(ctx, id)
                             val recording = if (item.isNull("recordingId")) null else item.getString("recordingId")
-                            store.save(id, item.getString("title"), System.currentTimeMillis() + 600_000, recording, item.getBoolean("exact"))
+                            val meetingAt = if (item.isNull("meetingAt")) null else item.getLong("meetingAt")
+                            store.save(id, item.getString("title"), System.currentTimeMillis() + 600_000, recording, item.getBoolean("exact"), meetingAt)
                             store.rows(id).firstOrNull()?.let { Alerts.schedule(ctx, it) }
                         }
                         DONE -> if (store.transition(id, "fired", "done")) Alerts.clear(ctx, id)
@@ -217,16 +222,22 @@ class ReminderModule(private val ctx: ReactApplicationContext) : ReactContextBas
         JSONObject().put("notifications", Alerts.available(ctx)).put("exact", Alerts.exact(ctx)).toString()
     }
 
-    @ReactMethod fun save(id: String?, title: String, time: Double, recordingId: String?, exact: Boolean, promise: Promise) = run(promise) {
+    @ReactMethod fun save(id: String?, title: String, time: Double, recordingId: String?, exact: Boolean, meeting: Double, promise: Promise) = run(promise) {
         val name = title.trim()
         require(name.isNotEmpty() && name.length <= 200) { "Enter a reminder title of up to 200 characters." }
         require(time.isFinite() && time.toLong() > System.currentTimeMillis()) { "Choose a future date and time." }
+        val meetingAt = meeting.takeUnless { it == 0.0 }?.let {
+            require(it.isFinite() && it.toLong() - time.toLong() in setOf(0L, 120_000L, 300_000L)) {
+                "Choose an alert at the meeting start, 2 minutes before, or 5 minutes before."
+            }
+            it.toLong()
+        }
         val key = id ?: UUID.randomUUID().toString()
         ReminderStore(ctx).use { store ->
             if (id != null) require(store.rows(id).firstOrNull()?.getString("state") != "done" && store.rows(id).isNotEmpty()) {
                 "This reminder is no longer available."
             }
-            store.save(key, name, time.toLong(), recordingId, exact)
+            store.save(key, name, time.toLong(), recordingId, exact, meetingAt)
             Alerts.clear(ctx, key)
             val precise = Alerts.schedule(ctx, store.rows(key).single())
             JSONObject().put("exact", precise).put("notifications", Alerts.available(ctx)).toString()

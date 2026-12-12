@@ -110,7 +110,7 @@ function Main() {
           continue;
         }
         // Leave the request queued until the job reaches a saved outcome.
-        void processCall(rec.id, rec).then(() => CR.clearPrompt(prompt.id)).catch(() => {});
+        void processCall(rec.id, rec, true).then(() => CR.clearPrompt(prompt.id)).catch(() => {});
       }
       const first = prompts.find(prompt => prompt.kind === 'call_waiting');
       if (!first) {

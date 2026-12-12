@@ -7,6 +7,7 @@ import { CR, type Recording } from '../native/CallRecorder';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { analyzeSpeakers } from './sarvamSpeakers';
 import { answerProvider } from './providerRoles';
+import { labeledTranscript } from './speakerNames';
 
 type Listener = (call: CallRecord) => void;
 const listeners = new Set<Listener>();
@@ -59,7 +60,7 @@ export function rebuildCallTranscript(callId: string, model: RecordingModel, onP
     }
   }).finally(() => pending.delete(callId));
   pending.set(callId, job);
-  queue = job.catch(() => {});
+  queue = job.catch(() => { });
   return job;
 }
 
@@ -68,11 +69,13 @@ async function writeNotes(call: CallRecord, settings: Awaited<ReturnType<typeof 
   if (!transcript) throw new Error('Open a saved transcript first.');
   const cloud = settings.cloudSummary && !!settings.sarvamKey.trim();
   try {
-    const ai = await summarizeCall(transcript, settings);
+    const ai = await summarizeCall(labeledTranscript(call) || transcript, settings);
     const current = await getCall(call.id);
     if (!current || current.transcript?.trim() !== transcript) throw new Error('The transcript changed while generating notes.');
-    await update(current, { ai, summary: summarize(transcript), summaryText: ai.summary,
-      summaryEngine: cloud ? 'Sarvam 105B' : 'On-phone AI' });
+    await update(current, {
+      ai, summary: summarize(transcript), summaryText: ai.summary,
+      summaryEngine: cloud ? 'Sarvam 105B' : 'On-phone AI'
+    });
   } finally {
     if (!cloud) await releaseLlm();
   }
@@ -89,7 +92,7 @@ export function refreshCallNotes(callId: string): Promise<void> {
     await writeNotes(call, settings);
   }).finally(() => pending.delete(callId));
   pending.set(callId, job);
-  queue = job.catch(() => {});
+  queue = job.catch(() => { });
   return job;
 }
 
@@ -107,7 +110,7 @@ export async function nameCallSpeakers(callId: string, speakerNames?: Record<str
  * enhance → transcribe → summarise (LLM, with rule-based fallback) → index for search.
  * Calls are processed one at a time so models never compete for RAM.
  */
-export function processCall(callId: string, recording?: Recording): Promise<void> {
+export function processCall(callId: string, recording?: Recording, automatic = false): Promise<void> {
   const existing = pending.get(callId);
   if (existing) return existing;
   const job = queue.then(async () => {
@@ -123,20 +126,22 @@ export function processCall(callId: string, recording?: Recording): Promise<void
         audioPath: wav,
         source: recording.captureMode,
         consentAt: 0,
+        automatic,
         status: 'processing',
       });
     }
     await runPipeline(callId);
   }).finally(() => pending.delete(callId));
   pending.set(callId, job);
-  queue = job.catch(() => {});
+  queue = job.catch(() => { });
   return job;
 }
 
 async function runPipeline(callId: string): Promise<void> {
   const call = await getCall(callId);
   if (!call || call.status === 'done') return;
-  const settings = await getSettings();
+  const savedSettings = await getSettings();
+  const settings = call.automatic ? { ...savedSettings, sttMode: 'device' as const, cloudSummary: false } : savedSettings;
 
   await update(call, { status: 'processing', error: undefined, progress: 'Preparing audio…' });
 
@@ -173,7 +178,7 @@ async function runPipeline(callId: string): Promise<void> {
     if (isCloud || (await isLlmReady())) {
       await update(call, { progress: 'Writing summary…' });
       try {
-        const ai = await summarizeCall(text, settings);
+        const ai = await summarizeCall(labeledTranscript(call) || text, settings);
         await update(call, {
           ai,
           title: ai.title && ai.title !== 'unknown' ? ai.title : call.title,

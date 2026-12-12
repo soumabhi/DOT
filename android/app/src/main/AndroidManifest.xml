@@ -71,6 +71,8 @@
 
       <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
+      <service android:name=".recorder.AutoTranscriptService" android:exported="false" />
+
       <!-- Runs only during a call (or a manual recording). -->
       <service
         android:name=".recorder.CallRecordingService"

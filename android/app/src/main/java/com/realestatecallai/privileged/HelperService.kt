@@ -64,7 +64,7 @@ class HelperService : Service() {
     private fun loop() {
         var waitSec = 5L
         while (alive) {
-            val job = jobs.poll(waitSec, TimeUnit.SECONDS)
+            val job = try { jobs.poll(waitSec, TimeUnit.SECONDS) } catch (_: InterruptedException) { return }
             if (!alive) return
             if (job?.action == ACTION_START) HelperManager.setEnabled(this, true)
             if (!HelperManager.enabled(this)) { stopSelf(); return }

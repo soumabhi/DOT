@@ -1,4 +1,4 @@
-﻿import { meetingNoteSections, dealEvidence } from '../src/services/summarize';
+import { meetingNoteSections, dealEvidence } from '../src/services/summarize';
 
 test('covers the entire long transcript and retains middle deal evidence', () => {
   const middle = 'A separate deal at 1 crore was proposed. Meeting on Friday.';
@@ -13,7 +13,7 @@ test('covers the entire long transcript and retains middle deal evidence', () =>
 import { chatWithSarvam } from '../src/services/stt';
 
 test('reserves the cloud recap token budget for structured output', async () => {
-  const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
     ok: true,
     json: async () => ({ choices: [{ message: { content: '{"summary":"Call recap"}' } }] }),
   } as Response);

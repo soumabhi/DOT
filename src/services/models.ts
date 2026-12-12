@@ -10,7 +10,7 @@ import {
   refreshModels,
 } from 'react-native-sherpa-onnx/download';
 
-export type ModelKey = 'stt' | 'enhance' | 'llm' | 'embed';
+export type ModelKey = 'stt' | 'enhance' | 'llm' | 'llmPlus' | 'embed';
 
 type SherpaDef = {
   kind: 'sherpa';
@@ -71,6 +71,17 @@ export const MODELS: ModelDef[] = [
     bytes: 484220320,
   },
   {
+    key: 'llmPlus',
+    title: 'Better offline meeting notes (Qwen3 1.7B)',
+    description: 'Larger notes model: follows Hindi, Odia and Hinglish better and writes fuller recaps. Used instead of the 0.6B model when installed.',
+    sizeMb: 1056,
+    required: false,
+    kind: 'gguf',
+    url: 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf',
+    fileName: 'Qwen3-1.7B-Q4_K_M.gguf',
+    bytes: 1107409472,
+  },
+  {
     key: 'embed',
     title: 'Semantic search (bge-m3, multilingual)',
     description: 'Embeddings for searching past calls by meaning in Hindi, Odia or English.',
@@ -111,6 +122,14 @@ export async function modelPath(key: ModelKey): Promise<string | null> {
 
 export async function isReady(key: ModelKey): Promise<boolean> {
   return (await modelPath(key)) != null;
+}
+
+/** The best installed notes model: the 1.7B one when present, otherwise the 0.6B one. */
+export async function notesModel(): Promise<{ path: string; plus: boolean } | null> {
+  const plus = await modelPath('llmPlus');
+  if (plus) return { path: plus, plus: true };
+  const base = await modelPath('llm');
+  return base ? { path: base, plus: false } : null;
 }
 
 /** Downloads (and extracts) a model; [onProgress] receives 0..100. */
@@ -242,6 +261,7 @@ export async function installMissing(): Promise<void> {
   setState({ installing: true });
   try {
     for (const m of MODELS) {
+      if (!m.required && m.key === 'llmPlus') continue; // optional upgrade, installed on request
       if (await isReady(m.key)) { setRow(m.key, { ready: true }); continue; }
       setRow(m.key, { busy: true, percent: 0, phase: 'starting', error: undefined });
       try {

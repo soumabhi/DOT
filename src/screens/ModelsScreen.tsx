@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { ArrowLeft, ChevronDown, ChevronUp, KeyRound, Volume2 } from 'lucide-react-native';
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import { downloadModel } from '../services/models';
+import { downloadModel, isReady } from '../services/models';
 import { chatWithSarvam } from '../services/stt';
 import { transcribeWithShruti } from '../services/voiceInput';
 import { speakAsDot } from '../services/dotVoice';
@@ -21,12 +21,17 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
   const [customOpen, setCustomOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const [notesModels, setNotesModels] = useState<{ base: boolean; plus: boolean }>({ base: false, plus: false });
+
+  const refreshNotesModels = () => Promise.all([isReady('llm'), isReady('llmPlus')])
+    .then(([base, plus]) => setNotesModels({ base, plus })).catch(() => {});
 
   useEffect(() => {
     getSettings().then(current => {
       setSettings(current);
       setVoiceId(current.dotVoiceId);
     }).catch(() => Alert.alert('Settings unavailable', 'Reopen Call Config.'));
+    void refreshNotesModels();
   }, []);
 
   if (!settings) return <Screen><Header title="Call Config" onBack={onBack} BackIcon={ArrowLeft} /></Screen>;
@@ -115,7 +120,7 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
           { value: 'device', label: 'On phone' },
           { value: 'auto', label: 'Allow mixed-language fallback', disabled: !current.sarvamKey.trim() },
         ]} onChange={sttMode => void persist({ sttMode })} />
-        <T v="caption" color={p.sub}>Shruti handles Hindi?English and Odia?English locally. With fallback enabled, audio can go to Sarvam when DOT detects both Hindi and Odia. Voice questions use the Hindi?English model.</T>
+        <T v="caption" color={p.sub}>Shruti handles Hindi and English, and Odia and English, locally. With fallback enabled, audio can go to Sarvam when DOT detects both Hindi and Odia. Voice questions use the Hindi and English model.</T>
         <Button title="Test on-phone speech" kind="secondary" disabled={working} onPress={testSpeech} />
       </Card>
 
@@ -126,7 +131,7 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
           { value: 'cloud', label: 'Sarvam Hinglish', disabled: !current.sarvamKey.trim() },
         ]} onChange={value => void persist({ cloudSummary: value === 'cloud' })} />
         <T v="caption" color={p.sub}>The offline model writes Roman Hinglish notes after a one-time download. Sarvam receives transcript text when enabled.</T>
-        <Button title="Download offline notes model (484 MB)" kind="secondary" disabled={working}
+        <Button title={notesModels.base ? 'Offline notes model installed (484 MB)' : 'Download offline notes model (484 MB)'} kind="secondary" disabled={working || notesModels.base}
           onPress={async () => {
             setWorking(true);
             setStatus({ text: 'Preparing model download...' });
@@ -137,6 +142,22 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
               setStatus({ text: error instanceof Error ? error.message : 'Model download failed.', error: true });
             } finally {
               setWorking(false);
+              void refreshNotesModels();
+            }
+          }} />
+        <T v="caption" color={p.sub}>Better quality: Qwen3 1.7B follows Hindi, Odia and Hinglish more closely and writes fuller notes. It needs about 1.1 GB of storage and roughly 2 GB of free memory while writing notes, so close other apps first. If memory runs short, DOT falls back to the small model. Download it on Wi-Fi.</T>
+        <Button title={notesModels.plus ? 'Better notes model installed (1.1 GB)' : 'Download better notes model (1.1 GB)'} kind="secondary" disabled={working || notesModels.plus}
+          onPress={async () => {
+            setWorking(true);
+            setStatus({ text: 'Preparing model download...' });
+            try {
+              await downloadModel('llmPlus', (percent, phase) => setStatus({ text: `Better notes: ${phase} ${percent}%` }));
+              setStatus({ text: 'Better notes model is ready. DOT will use it for new meeting notes.' });
+            } catch (error) {
+              setStatus({ text: error instanceof Error ? error.message : 'Model download failed.', error: true });
+            } finally {
+              setWorking(false);
+              void refreshNotesModels();
             }
           }} />
       </Card>

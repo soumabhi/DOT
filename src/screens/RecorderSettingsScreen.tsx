@@ -133,7 +133,7 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
         <View style={styles.field}>
           <T v="label">Turn calls into text after recording</T>
           <Segmented
-            value={cfg.transcriptMode ?? 'ask'}
+            value={cfg.transcriptMode ?? 'auto'}
             options={[
               { value: 'ask', label: 'Ask me' },
               { value: 'auto', label: 'Automatic' },
@@ -277,9 +277,8 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
         <View style={styles.field}>
           <T v="label">Answer language</T>
           <Segmented
-            value={answerLanguage ?? 'en'}
+            value={answerLanguage ?? 'hinglish'}
             options={[
-              { value: 'en', label: 'English', disabled: savingLanguage || !answerLanguage },
               { value: 'hi', label: 'Hindi', disabled: savingLanguage || !answerLanguage },
               { value: 'hinglish', label: 'Hinglish', disabled: savingLanguage || !answerLanguage },
               { value: 'od', label: 'Odia', disabled: savingLanguage || !answerLanguage },

@@ -31,6 +31,7 @@ export type CallRecord = {
   summaryText?: string;
   summaryEngine?: string;
   indexed?: boolean;
+  automatic?: boolean;
   error?: string;
 };
 
@@ -42,7 +43,7 @@ export type Settings = {
   callAnswerEngine: 'selected' | 'google';
   aiWorkflow: 'split' | 'single';
   answerLanguage: 'en' | 'hi' | 'hinglish' | 'od';
-  answerLanguageVersion: 1;
+  answerLanguageVersion: 2;
   dotVoiceId: string;
   dotVoicePreset: 'shubh' | 'ritu' | 'custom';
   dotVoiceLanguage: 'en-IN' | 'hi-IN' | 'od-IN';
@@ -63,8 +64,8 @@ export const DEFAULT_SETTINGS: Settings = {
   googleKey: '',
   callAnswerEngine: 'selected',
   aiWorkflow: 'split',
-  answerLanguage: 'en',
-  answerLanguageVersion: 1,
+  answerLanguage: 'hinglish',
+  answerLanguageVersion: 2,
   dotVoiceId: '',
   dotVoicePreset: 'shubh',
   dotVoiceLanguage: 'en-IN',
@@ -159,9 +160,9 @@ export async function getSettings(): Promise<Settings> {
   const settings = { ...DEFAULT_SETTINGS, ...saved };
   if (settings.aiEngine === 'google') settings.aiEngine = settings.sarvamKey.trim() ? 'sarvam' : 'none';
   if (settings.sttMode === 'cloud') settings.sttMode = 'device';
-  if (saved.answerLanguageVersion !== 1) {
-    settings.answerLanguageVersion = 1;
-    settings.answerLanguage = DEFAULT_SETTINGS.answerLanguage;
+  if (saved.answerLanguageVersion !== 2) {
+    settings.answerLanguageVersion = 2;
+    if (settings.answerLanguage === 'en') settings.answerLanguage = DEFAULT_SETTINGS.answerLanguage;
   }
   if (saved.speechLanguageVersion !== 1 || !['auto', 'hi', 'or', 'en'].includes(settings.speechLanguage)) {
     settings.speechLanguageVersion = 1;

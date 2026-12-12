@@ -10,7 +10,7 @@ data class RecorderConfig(
     // Auto-record
     val recordMode: String = "auto",              // auto | ask
     val callWaitingMode: String = "ask",          // ask | keep_both
-    val transcriptMode: String = "ask",           // ask | auto | off
+    val transcriptMode: String = "auto",           // ask | auto | off
     val cloudTranscriptReady: Boolean = false,
     val autoIncoming: Boolean = true,
     val autoOutgoing: Boolean = true,

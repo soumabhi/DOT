@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, AppState, PermissionsAndroid, Platform, StyleSheet, View } from 'react-native';
 import { ArrowLeft, Bell, CalendarPlus } from 'lucide-react-native';
 import { Reminders, type Reminder, type ReminderDraft } from '../native/Reminders';
-import { Button, Card, Header, Input, Screen, Section, T, ToggleRow } from '../ui/components';
-import { parseReminderTime, reminderFields } from '../services/reminderFields';
+import { Button, Card, Header, Input, Screen, Section, Segmented, T, ToggleRow } from '../ui/components';
+import { meetingAlertTime, parseReminderTime, reminderFields } from '../services/reminderFields';
 import { space, useTheme } from '../ui/theme';
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -25,7 +25,9 @@ export default function RemindersScreen({ draft, onBack, onRecording }: {
   const [suggestion] = useState(() => reminderFields(draft?.phrase ?? '', new Date(draft?.referenceTime ?? Date.now())));
   const [day, setDay] = useState(draft?.date ?? suggestion.date);
   const [time, setTime] = useState(draft?.time ?? suggestion.time);
-  const [exact, setExact] = useState(false);
+  const [meeting, setMeeting] = useState(!!draft?.meeting);
+  const [lead, setLead] = useState<0 | 2 | 5>(draft?.meeting ? 5 : 0);
+  const [exact, setExact] = useState(!!draft?.meeting);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -42,26 +44,32 @@ export default function RemindersScreen({ draft, onBack, onRecording }: {
   }, [refresh]);
 
   const edit = (item?: Reminder) => {
-    const date = item ? new Date(item.dueAt) : null;
+    const date = item ? new Date(item.meetingAt ?? item.dueAt) : null;
     setId(item?.id ?? null);
     setRecording(item?.recordingId ?? null);
     setTitle(item?.title ?? '');
     setDay(date ? dateInput(date) : '');
     setTime(date ? timeInput(date) : '');
     setExact(item?.exact ?? false);
+    setMeeting(item?.meetingAt != null);
+    const savedLead = item?.meetingAt == null ? 0 : (item.meetingAt - item.dueAt) / 60000;
+    setLead(savedLead === 2 || savedLead === 5 ? savedLead : 0);
     setEditing(true);
   };
 
+  const meetingTime = meeting ? parseReminderTime(day.trim(), time.trim()) : null;
+  const alertTime = meeting ? meetingAlertTime(day.trim(), time.trim(), lead) : null;
+
   const store = async () => {
     if (busy) return;
-    const dueAt = parseReminderTime(day.trim(), time.trim());
+    const dueAt = meeting ? alertTime : parseReminderTime(day.trim(), time.trim());
     if (!title.trim() || dueAt === null || dueAt <= Date.now()) {
       Alert.alert('Check your reminder', 'Enter a title, a future date (YYYY-MM-DD), and a time in 24-hour format (HH:MM).');
       return;
     }
     setBusy(true);
     try {
-      const result = await Reminders.save(id, title, dueAt, recording, exact);
+      const result = await Reminders.save(id, title, dueAt, recording, exact, meetingTime);
       setEditing(false);
       await refresh();
       if (!result.notifications) Alert.alert('Saved, notifications are off', 'Enable DOT notifications to receive future reminders.');
@@ -107,6 +115,23 @@ export default function RemindersScreen({ draft, onBack, onRecording }: {
             <Input accessibilityLabel="Date" placeholder="YYYY-MM-DD" value={day} onChangeText={setDay} style={s.field} />
             <Input accessibilityLabel="Local time" placeholder="HH:MM (24-hour)" value={time} onChangeText={setTime} style={s.field} />
           </View>
+          <ToggleRow title="Meeting reminder" subtitle="Get an alert at the start or a few minutes early"
+            value={meeting} onChange={enabled => {
+              setMeeting(enabled);
+              setLead(enabled ? 5 : 0);
+              if (enabled) setExact(true);
+            }} />
+          {meeting ? (
+            <>
+              <T v="label">Notify me</T>
+              <Segmented value={lead} options={[
+                { value: 0, label: 'At start' }, { value: 2, label: '2 min before' }, { value: 5, label: '5 min before' },
+              ]} onChange={setLead} />
+              {meetingTime !== null && alertTime !== null ? (
+                <T v="caption" color={p.sub}>Meeting {new Date(meetingTime).toLocaleString()} ? Alert {new Date(alertTime).toLocaleString()}</T>
+              ) : null}
+            </>
+          ) : null}
           <Section>
             <ToggleRow title="Precise alert" subtitle="Uses Android exact alarms when allowed" value={exact} onChange={setExact} />
           </Section>
@@ -122,6 +147,7 @@ export default function RemindersScreen({ draft, onBack, onRecording }: {
       {items.map(item => (
         <Card key={item.id}>
           <T v="heading">{item.title}</T>
+          {item.meetingAt != null ? <T v="caption" color={p.sub}>Meeting {new Date(item.meetingAt).toLocaleString()}</T> : null}
           <T v="caption" color={p.sub}>{new Date(item.dueAt).toLocaleString()} · {
             item.state === 'missed' ? 'Notification unavailable' : item.state === 'fired' ? 'Due' :
               item.dueAt <= Date.now() ? 'Overdue' : 'Scheduled'

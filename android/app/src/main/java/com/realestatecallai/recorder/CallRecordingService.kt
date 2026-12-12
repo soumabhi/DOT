@@ -331,6 +331,10 @@ class CallRecordingService : Service() {
             } else if (savedId != null) {
                 if (cfg.cloudTranscriptReady && cfg.transcriptMode == "auto") {
                     PendingPrompts.addTranscript(this, savedId, auto = true)
+                    runCatching {
+                        startService(Intent(this, AutoTranscriptService::class.java)
+                            .putExtra(AutoTranscriptService.RECORDING_ID, savedId))
+                    }.onFailure { android.util.Log.w("DOT", "Automatic transcript queued for the next app launch", it) }
                 }
             }
             current = null
