@@ -4,6 +4,7 @@ import { chatWithSarvam } from './stt';
 import type { CallRecord, Settings, TranscriptSegment } from './storage';
 import { answerQuestion } from './rag';
 import { answerProvider } from './providerRoles';
+import { meetingNoteSections } from './summarize';
 
 const STOP = ['<|im_end|>', '<|endoftext|>', '</s>', '<|eot_id|>'];
 
@@ -75,6 +76,9 @@ const SUMMARY_SCHEMA = {
     location: { type: 'string' },
     followUp: { type: 'string' },
     keyPoints: { type: 'array', items: { type: 'string' }, maxItems: 6 },
+    decisions: { type: 'array', items: { type: 'string' }, maxItems: 8 },
+    actionItems: { type: 'array', items: { type: 'string' }, maxItems: 8 },
+    openQuestions: { type: 'array', items: { type: 'string' }, maxItems: 8 },
     summary: { type: 'string' },
   },
   required: ['title', 'customerName', 'budget', 'propertyType', 'location', 'followUp', 'keyPoints', 'summary'],
@@ -157,11 +161,36 @@ function parseSummary(raw: string, original?: string): LlmSummary {
 
 /** Summary with whichever engine is selected. */
 export async function summarizeCall(transcript: string, s: Settings): Promise<LlmSummary> {
-  if (s.cloudSummary && s.sarvamKey.trim()) {
-    const raw = await chatWithSarvam(s.sarvamKey, summaryMessages(transcript, 60000), 4096);
-    return parseSummary(raw, transcript);
+  const cloud = s.cloudSummary && !!s.sarvamKey.trim();
+  const limit = cloud ? 24000 : 4500;
+  const summarizeSection = async (text: string, combined = false) => {
+    if (!cloud) return summarizeWithLlm(text, undefined, combined);
+    const messages = summaryMessages(text, combined ? Number.MAX_SAFE_INTEGER : limit);
+    if (combined) messages[0].content += ' The input contains notes from consecutive parts of one call. Combine them in order and keep distinct amounts and decisions.';
+    return parseSummary(await chatWithSarvam(s.sarvamKey, messages, 4096), combined ? undefined : text);
+  };
+  const chunks = meetingNoteSections(transcript, limit);
+  if (chunks.length <= 1) return summarizeSection(transcript);
+  let notes: LlmSummary[] = [];
+  for (const chunk of chunks) notes.push(await summarizeSection(chunk));
+  while (notes.length > 1) {
+    const next: LlmSummary[] = [];
+    const groupSize = cloud ? 12 : 3;
+    for (let index = 0; index < notes.length; index += groupSize) {
+      const group = notes.slice(index, index + groupSize);
+      const text = group.map(note => {
+        const compact = (items?: string[]) => items?.slice(0, 4).map(item => item.slice(0, 65));
+        return JSON.stringify({
+          summary: note.summary.slice(0, 180), amount: note.budget.slice(0, 75),
+          followUp: note.followUp.slice(0, 120), keyPoints: compact(note.keyPoints),
+          decisions: compact(note.decisions), actionItems: compact(note.actionItems), openQuestions: compact(note.openQuestions),
+        });
+      }).join('\n');
+      next.push(group.length === 1 ? group[0] : await summarizeSection(text, true));
+    }
+    notes = next;
   }
-  return summarizeWithLlm(transcript);
+  return notes[0];
 }
 
 /** Answer with whichever engine is selected. */
@@ -242,6 +271,7 @@ export async function answerThisCall(
 export async function summarizeWithLlm(
   transcript: string,
   onToken?: (t: string) => void,
+  combined = false,
 ): Promise<LlmSummary> {
   const ctx = await getChat();
   const result = await ctx.completion(
@@ -252,19 +282,21 @@ export async function summarizeWithLlm(
           content:
             'You are an assistant for an Indian real-estate agent. You read phone call transcripts ' +
             '(Hindi, Odia, English or mixed) and extract facts. Write the recap and follow-ups in conversational Roman Hinglish. ' +
-            'Use "unknown" when a fact is not stated. Never invent numbers.',
+            'Use "unknown" when a fact is not stated. Never invent numbers. ' +
+            (combined ? 'Combine the section notes in order. Preserve distinct amounts, decisions and next steps.' : ''),
         },
         {
           role: 'user',
           content:
-            'Transcript:\n"""\n' + clip(transcript, 7000) + '\n"""\n\n' +
+            'Transcript:\n"""\n' + transcript + '\n"""\n\n' +
             'Return JSON with: title (5-8 words), customerName, budget (with currency/lakh/crore), ' +
             'propertyType (e.g. 2BHK flat, plot), location, followUp (what was agreed next and when), ' +
-            'keyPoints (up to 6 short bullets), summary (2-3 sentences).',
+            'keyPoints (up to 6 bullets), decisions, actionItems, openQuestions (arrays of strings), summary (2-3 sentences).',
         },
       ],
       response_format: { type: 'json_schema', json_schema: { strict: true, schema: SUMMARY_SCHEMA } },
-      n_predict: 512,
+      enable_thinking: false,
+      n_predict: 768,
       temperature: 0.2,
       stop: STOP,
     },

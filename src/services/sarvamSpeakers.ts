@@ -51,7 +51,7 @@ export async function analyzeSpeakers(
   let jobId = previousJobId;
   if (!jobId) {
     const created = await request('', { job_parameters: {
-      model: 'saaras:v4', mode: 'transcribe', with_diarization: true,
+      model: 'saaras:v4', mode: 'codemix', with_diarization: true,
     } });
     if (typeof created.job_id !== 'string' || !created.job_id.trim()) throw new Error('Sarvam did not return a job ID.');
     jobId = created.job_id;

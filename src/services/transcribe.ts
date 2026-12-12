@@ -1,7 +1,8 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { Device } from '../native/Device';
 import { transcribeWithSarvam } from './stt';
-import { speechProvider, transcribeWithShruti } from './voiceInput';
+import { detectShrutiRoute, speechProvider, transcribeWithShruti } from './voiceInput';
+import { speechRouteLabel } from './speechLanguage';
 import type { Settings } from './storage';
 
 const CHUNK_SECONDS = 25;
@@ -9,16 +10,30 @@ const CHUNK_SECONDS = 25;
 export type TranscribeResult = { text: string; engine: string; segments?: import('./storage').TranscriptSegment[] };
 
 export async function transcribeCall(wavPath: string, settings: Settings, onProgress: (msg: string) => void): Promise<TranscribeResult> {
-  const local = await transcribeWithShruti(wavPath, settings, undefined, onProgress);
-  if (local.route.evidence === 'mixed' && speechProvider(settings)) {
+  const route = await detectShrutiRoute(wavPath, settings, onProgress);
+  const engine = speechRouteLabel(route);
+  if (route.evidence === 'mixed' && speechProvider(settings)) {
     try {
       const mixed = await transcribeSarvamCall(wavPath, settings.sarvamKey, onProgress);
       if (mixed.text.trim()) return mixed;
     } catch {
-      if (!local.text) throw new Error('Sarvam could not transcribe this mixed-language recording.');
+      onProgress('Continuing with on-device transcription');
     }
   }
-  return { text: local.text, engine: local.engine };
+  const chunks = await Device.splitWav(wavPath, CHUNK_SECONDS);
+  const segments: NonNullable<TranscribeResult['segments']> = [];
+  try {
+    for (const [index, path] of chunks.entries()) {
+      onProgress(`${engine} ? ${index + 1}/${chunks.length}`);
+      const result = await transcribeWithShruti(path, { ...settings, speechLanguage: route.language });
+      if (result.text) segments.push({
+        text: result.text, startMs: index * CHUNK_SECONDS * 1000,
+      });
+    }
+  } finally {
+    if (chunks[0]) await RNFS.unlink(chunks[0].slice(0, chunks[0].lastIndexOf('/'))).catch(() => {});
+  }
+  return { text: segments.map(segment => segment.text).join('\n'), engine, segments };
 }
 
 export async function transcribeSarvamCall(wavPath: string, key: string, onProgress: (msg: string) => void): Promise<TranscribeResult> {

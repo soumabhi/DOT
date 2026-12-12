@@ -61,14 +61,14 @@ export const MODELS: ModelDef[] = [
   },
   {
     key: 'llm',
-    title: 'Summary & answers (Qwen 2.5 0.5B)',
+    title: 'Offline meeting notes (Qwen3 0.6B)',
     description: 'Runs locally with llama.rn to write call summaries and answer questions.',
-    sizeMb: 469,
+    sizeMb: 484,
     required: true,
     kind: 'gguf',
-    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
-    fileName: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
-    bytes: 0,
+    url: 'https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/60b85c0e3d8fe0f6474f406922a26d12aca4550d/Qwen_Qwen3-0.6B-Q4_K_M.gguf',
+    fileName: 'Qwen_Qwen3-0.6B-Q4_K_M.gguf',
+    bytes: 484220320,
   },
   {
     key: 'embed',
@@ -103,7 +103,10 @@ export async function modelPath(key: ModelKey): Promise<string | null> {
     return (await getModelPath(def.category, def.id)) ?? null;
   }
   const p = ggufPath(def);
-  return (await RNFS.exists(p)) ? p : null;
+  if (await RNFS.exists(p)) return p;
+  if (key !== 'llm') return null;
+  const previous = `${GGUF_DIR}/qwen2.5-0.5b-instruct-q4_k_m.gguf`;
+  return (await RNFS.exists(previous)) ? previous : null;
 }
 
 export async function isReady(key: ModelKey): Promise<boolean> {

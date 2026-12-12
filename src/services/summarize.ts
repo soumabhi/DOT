@@ -59,3 +59,17 @@ export function summarize(transcript: string): Summary {
     highlights,
   };
 }
+
+export function meetingNoteSections(text: string, limit: number): string[] {
+  if (!Number.isInteger(limit) || limit < 1) throw new Error('Invalid section size.');
+  const sections: string[] = [];
+  let offset = 0;
+  while (offset < text.length) {
+    const boundary = Math.min(offset + limit, text.length);
+    const newline = text.lastIndexOf('\n', boundary - 1);
+    const end = boundary < text.length && newline > offset + limit / 2 ? newline + 1 : boundary;
+    sections.push(text.slice(offset, end));
+    offset = end;
+  }
+  return sections;
+}

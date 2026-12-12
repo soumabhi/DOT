@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { ArrowLeft, ChevronDown, ChevronUp, KeyRound, Volume2 } from 'lucide-react-native';
 import * as RNFS from '@dr.pogodin/react-native-fs';
+import { downloadModel } from '../services/models';
 import { chatWithSarvam } from '../services/stt';
 import { transcribeWithShruti } from '../services/voiceInput';
 import { speakAsDot } from '../services/dotVoice';
@@ -121,10 +122,23 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
       <Card>
         <T v="heading">Call summaries</T>
         <Segmented value={current.cloudSummary ? 'cloud' : 'local'} options={[
-          { value: 'local', label: 'Basic recap' },
+          { value: 'local', label: 'On phone' },
           { value: 'cloud', label: 'Sarvam Hinglish', disabled: !current.sarvamKey.trim() },
         ]} onChange={value => void persist({ cloudSummary: value === 'cloud' })} />
-        <T v="caption" color={p.sub}>Cloud Hinglish sends the transcript text for a Roman Hinglish recap. It also offers an edited copy for short transcripts. The original stays available.</T>
+        <T v="caption" color={p.sub}>The offline model writes Roman Hinglish notes after a one-time download. Sarvam receives transcript text when enabled.</T>
+        <Button title="Download offline notes model (484 MB)" kind="secondary" disabled={working}
+          onPress={async () => {
+            setWorking(true);
+            setStatus({ text: 'Preparing model download...' });
+            try {
+              await downloadModel('llm', (percent, phase) => setStatus({ text: `Offline notes: ${phase} ${percent}%` }));
+              setStatus({ text: 'Offline notes model is ready.' });
+            } catch (error) {
+              setStatus({ text: error instanceof Error ? error.message : 'Model download failed.', error: true });
+            } finally {
+              setWorking(false);
+            }
+          }} />
       </Card>
 
       <Card>

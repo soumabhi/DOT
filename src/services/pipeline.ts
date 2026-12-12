@@ -27,39 +27,74 @@ async function update(call: CallRecord, patch: Partial<CallRecord>): Promise<Cal
 let queue: Promise<unknown> = Promise.resolve();
 const pending = new Map<string, Promise<void>>();
 
-export async function refreshCallNotes(callId: string): Promise<void> {
-  const [call, settings] = await Promise.all([getCall(callId), getSettings()]);
-  const transcript = call?.transcript?.trim();
-  if (!call || !transcript) throw new Error('Open a saved transcript first.');
-  if (!settings.cloudSummary || !settings.sarvamKey.trim()) {
-    throw new Error('Enable Sarvam Hinglish in Call Config to generate meeting notes.');
-  }
-  const ai = await summarizeCall(transcript, settings);
-  const current = await getCall(callId);
-  if (!current || current.transcript?.trim() !== transcript) throw new Error('The transcript changed while generating notes.');
-  await update(current, { ai, summary: summarize(transcript), summaryText: ai.summary, summaryEngine: 'Sarvam 105B' });
-}
+export type RecordingModel = 'auto' | 'hi' | 'or' | 'sarvam';
 
-export function identifyCallSpeakers(callId: string, onProgress: (message: string) => void): Promise<void> {
+export function rebuildCallTranscript(callId: string, model: RecordingModel, onProgress: (message: string) => void): Promise<void> {
   const existing = pending.get(callId);
   if (existing) return existing;
   const job = queue.then(async () => {
     const [call, settings] = await Promise.all([getCall(callId), getSettings()]);
-    if (!call?.transcript?.trim()) throw new Error('Create a transcript before identifying speakers.');
-    if (!settings.sarvamKey.trim()) throw new Error('Connect Sarvam in Call Config to identify speakers.');
+    if (!call) throw new Error('Open a saved transcript first.');
+    onProgress('Preparing the complete recording');
     const wav = await RNFS.exists(call.audioPath) ? call.audioPath : await CR.toWav16k(callId);
-    const segments = await analyzeSpeakers(settings.sarvamKey.trim(), wav, call.speakerJobId,
-      async speakerJobId => { await update(call, { speakerJobId }); }, onProgress);
-    if (!segments.some(segment => segment.speaker)) throw new Error('The provider returned no speaker labels. Your existing transcript is still available.');
+    const result = await (model === 'sarvam'
+      ? (async () => {
+        if (!settings.sarvamKey.trim()) throw new Error('Connect Sarvam in Call Config.');
+        const segments = await analyzeSpeakers(settings.sarvamKey.trim(), wav, call.speakerJobId,
+          async speakerJobId => { await update(call, { speakerJobId }); }, onProgress);
+        return { text: segments.map(segment => segment.text).join('\n'), engine: 'Sarvam Saaras v4', segments };
+      })()
+      : transcribeCall(wav, { ...settings, speechLanguage: model, sttMode: model === 'auto' ? settings.sttMode : 'device' }, onProgress));
+    if (!result.text.trim()) throw new Error('No speech recognized. The previous transcript is still saved.');
     const current = await getCall(callId);
     if (!current) return;
-    await update(current, { segments, speakerJobId: undefined, speakerNames: undefined,
-      transcript: segments.map(turn => turn.text).join('\n'),
-      transcriptEngine: 'Sarvam Saaras v4 (speaker labels)', indexed: false });
+    await update(current, {
+      ...{ transcript: result.text, transcriptEngine: result.engine, segments: result.segments, audioPath: wav },
+      speakerNames: undefined, speakerJobId: undefined, ai: undefined, summaryText: undefined,
+      summary: summarize(result.text), summaryEngine: 'rules', indexed: false, error: undefined, status: 'done',
+    });
+    if ((settings.cloudSummary && settings.sarvamKey.trim()) || await isLlmReady()) {
+      onProgress('Writing meeting notes');
+      await writeNotes(current, settings);
+    }
   }).finally(() => pending.delete(callId));
   pending.set(callId, job);
   queue = job.catch(() => {});
   return job;
+}
+
+async function writeNotes(call: CallRecord, settings: Awaited<ReturnType<typeof getSettings>>) {
+  const transcript = call.transcript?.trim();
+  if (!transcript) throw new Error('Open a saved transcript first.');
+  const cloud = settings.cloudSummary && !!settings.sarvamKey.trim();
+  try {
+    const ai = await summarizeCall(transcript, settings);
+    const current = await getCall(call.id);
+    if (!current || current.transcript?.trim() !== transcript) throw new Error('The transcript changed while generating notes.');
+    await update(current, { ai, summary: summarize(transcript), summaryText: ai.summary,
+      summaryEngine: cloud ? 'Sarvam 105B' : 'On-phone AI' });
+  } finally {
+    if (!cloud) await releaseLlm();
+  }
+}
+
+export function refreshCallNotes(callId: string): Promise<void> {
+  const existing = pending.get(callId);
+  if (existing) return existing;
+  const job = queue.then(async () => {
+    const [call, settings] = await Promise.all([getCall(callId), getSettings()]);
+    if (!call) throw new Error('Open a saved transcript first.');
+    const cloud = settings.cloudSummary && !!settings.sarvamKey.trim();
+    if (!cloud && !await isLlmReady()) throw new Error('Download the offline notes model in Call Config, or enable Sarvam notes.');
+    await writeNotes(call, settings);
+  }).finally(() => pending.delete(callId));
+  pending.set(callId, job);
+  queue = job.catch(() => {});
+  return job;
+}
+
+export function identifyCallSpeakers(callId: string, onProgress: (message: string) => void): Promise<void> {
+  return rebuildCallTranscript(callId, 'sarvam', onProgress);
 }
 
 export async function nameCallSpeakers(callId: string, speakerNames?: Record<string, string>) {
@@ -135,7 +170,7 @@ async function runPipeline(callId: string): Promise<void> {
 
     // 2. AI summary
     const isCloud = settings.cloudSummary && !!settings.sarvamKey.trim();
-    if (isCloud || (settings.aiEngine === 'local' && (await isLlmReady()))) {
+    if (isCloud || (await isLlmReady())) {
       await update(call, { progress: 'Writing summary…' });
       try {
         const ai = await summarizeCall(text, settings);

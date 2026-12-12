@@ -10,8 +10,7 @@ export function canUseSpeech(_settings: Settings) {
   return typeof NativeModules.DotNeedle?.transcribe === 'function';
 }
 
-export async function transcribeWithShruti(path: string, settings: Settings, signal?: AbortSignal, onProgress?: (message: string) => void) {
-  if (signal?.aborted) throw new Error('Transcription cancelled.');
+export async function detectShrutiRoute(path: string, settings: Settings, onProgress?: (message: string) => void): Promise<SpeechRoute> {
   const needle = NativeModules.DotNeedle;
   if (!needle?.transcribe) throw new Error('Offline speech is unavailable on this device.');
   let route: SpeechRoute;
@@ -27,6 +26,13 @@ export async function transcribeWithShruti(path: string, settings: Settings, sig
   } else {
     route = { language: settings.speechLanguage, evidence: 'manual' };
   }
+  return route;
+}
+
+export async function transcribeWithShruti(path: string, settings: Settings, signal?: AbortSignal, onProgress?: (message: string) => void) {
+  if (signal?.aborted) throw new Error('Transcription cancelled.');
+  const needle = NativeModules.DotNeedle;
+  const route = await detectShrutiRoute(path, settings, onProgress);
   if (signal?.aborted) throw new Error('Transcription cancelled.');
   const engine = speechRouteLabel(route);
   onProgress?.(`Transcribing with ${engine}…`);
