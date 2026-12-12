@@ -90,7 +90,7 @@ android {
         applicationId "com.realestatecallai.solo"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 26
+        versionCode 31
         versionName "1.0"
     }
     signingConfigs {
@@ -117,7 +117,14 @@ android {
     }
 }
 
+// React Native Sherpa already packages the Java runtime and matching JNI libraries.
+def sherpaProject = project(':react-native-sherpa-onnx')
+def ortClasses = files(sherpaProject.layout.buildDirectory.file('onnxruntime-classes/onnxruntime-classes.jar'))
+
+tasks.named('preBuild') { dependsOn(':react-native-sherpa-onnx:extractOnnxruntimeClasses') }
+
 dependencies {
+    compileOnly ortClasses
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("com.google.android.play:integrity:1.3.0")

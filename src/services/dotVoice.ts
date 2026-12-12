@@ -13,9 +13,9 @@ export async function speakAsDot(answer: string, settings: Settings, signal?: Ab
   const custom = settings.dotVoicePreset === 'custom' && !!settings.dotVoiceId.trim();
   const script = Array.from(answer.replace(/\[\d+\]/g, '').replace(/\*\*/g, '').trim()).slice(0, 950).join('');
   if (!script) return 0;
-  const language = settings.answerLanguage === 'od' ? 'od-IN' : 'hi-IN';
-  if (!settings.sarvamKey.trim()) {
-    if (!signal?.aborted) await Device.speak(script, language === 'od-IN' ? 'or-IN' : 'hi-IN');
+  const language = settings.answerLanguage === 'en' ? 'en-IN' : settings.answerLanguage === 'od' ? 'od-IN' : 'hi-IN';
+  if (settings.sttMode === 'device' || !settings.sarvamKey.trim()) {
+    if (!signal?.aborted) await Device.speak(script, language === 'od-IN' ? 'or-IN' : language);
     return 0;
   }
   const headers = { 'api-subscription-key': settings.sarvamKey.trim() };

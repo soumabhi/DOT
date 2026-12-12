@@ -29,7 +29,7 @@ import { CR, onEvent, type Live, type PendingPrompt, type Recording, type Status
 import { checkLicense, type LicenseState } from './src/services/license';
 import { getCall, getSettings, listCalls } from './src/services/storage';
 import { processCall } from './src/services/pipeline';
-import { speechProvider } from './src/services/voiceInput';
+import { canUseSpeech } from './src/services/voiceInput';
 import { Button, DockBackdrop, GlassSurface, Sheet, T } from './src/ui/components';
 import { duration, fullDate } from './src/ui/format';
 import { dark, light, metrics, radius, space, ThemeContext, useTheme } from './src/ui/theme';
@@ -60,7 +60,7 @@ function Main() {
   useEffect(() => {
     let current = true;
     getSettings().then(settings => {
-      if (current) return CR.setConfig({ cloudTranscriptReady: prefs.aiEnabled && !!speechProvider(settings) });
+      if (current) return CR.setConfig({ cloudTranscriptReady: prefs.aiEnabled && !!canUseSpeech(settings) });
     }).catch(() => {});
     return () => { current = false; };
   }, [prefs.aiEnabled, overlay?.kind]);
@@ -75,10 +75,10 @@ function Main() {
   const triggerTranscribe = useCallback(async (rec: Recording) => {
     try {
       const settings = await getSettings();
-      if (!prefs.aiEnabled || !speechProvider(settings)) {
+      if (!prefs.aiEnabled || !canUseSpeech(settings)) {
         Alert.alert(
-          'Cloud AI not connected',
-          'Add your Google Gemini or Sarvam API key in Settings → Cloud AI to transcribe calls.',
+          'Transcription unavailable',
+          'Check Call Config in Settings to enable transcription.',
           [
             { text: 'Later', style: 'cancel' },
             { text: 'Open Cloud AI', onPress: () => setOverlay({ kind: 'models' }) },
@@ -104,35 +104,24 @@ function Main() {
         return;
       }
       const list = await CR.list();
-      const first = prompts.find(prompt => prompt.kind !== 'transcript' || prompt.auto);
+      const settings = await getSettings();
       for (const prompt of prompts) {
-        if (prompt.kind === 'transcript' && !prompt.auto) await CR.clearPrompt(prompt.id);
+        if (prompt.kind !== 'transcript') continue;
+        const rec = prompt.auto ? list.find(item => item.id === prompt.recordingId) : undefined;
+        const saved = rec ? await getCall(rec.id) : undefined;
+        if (!rec || saved?.status === 'done' || !prefs.aiEnabled || !canUseSpeech(settings)) {
+          await CR.clearPrompt(prompt.id);
+          continue;
+        }
+        // Leave the request queued until the job reaches a saved outcome.
+        void processCall(rec.id, rec).then(() => CR.clearPrompt(prompt.id)).catch(() => {});
       }
+      const first = prompts.find(prompt => prompt.kind === 'call_waiting');
       if (!first) {
         setActivePrompt(null);
         return;
       }
-
-      if (first.kind === 'transcript') {
-        const rec = list.find(r => r.id === first.recordingId);
-        const saved = rec ? await getCall(rec.id) : undefined;
-        if (!rec || saved?.status === 'done' || saved?.status === 'processing') {
-          await CR.clearPrompt(first.id);
-          setActivePrompt(null);
-          return;
-        }
-        const settings = await getSettings();
-        if (!prefs.aiEnabled || !speechProvider(settings)) {
-          await CR.clearPrompt(first.id);
-          setActivePrompt(null);
-          return;
-        }
-        if (first.auto) {
-          processCall(rec.id, rec).catch(() => {});
-          await CR.clearPrompt(first.id);
-          return;
-        }
-      } else if (first.kind === 'call_waiting') {
+      if (first.kind === 'call_waiting') {
         const matched = first.recordingIds.map(id => list.find(r => r.id === id)).filter(Boolean) as Recording[];
         if (matched.length < 2) {
           await CR.clearPrompt(first.id);
@@ -171,7 +160,7 @@ function Main() {
           const [list, call, settings] = await Promise.all([CR.list(), getCall(recordingId), getSettings()]);
           const recording = list.find(item => item.id === recordingId);
           if (recording && !call?.transcript && call?.status !== 'processing' &&
-              prefs.aiEnabled && speechProvider(settings)) setTranscriptReview(recording);
+              prefs.aiEnabled && canUseSpeech(settings)) setTranscriptReview(recording);
         }
       }
     };
@@ -371,7 +360,7 @@ function Main() {
             </View>
           </View>
           <T v="body" color={p.sub}>
-            Your connected AI provider will receive this audio to turn it into text.
+            DOT uses your speech settings. Cloud modes can send audio to the selected provider.
           </T>
           <View style={styles.transcriptActions}>
             <Button title="Transcribe" onPress={confirmTranscribe} />

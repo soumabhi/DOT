@@ -41,13 +41,17 @@ export type Settings = {
   googleKey: string;
   callAnswerEngine: 'selected' | 'google';
   aiWorkflow: 'split' | 'single';
-  answerLanguage: 'hi' | 'hinglish' | 'od';
+  answerLanguage: 'en' | 'hi' | 'hinglish' | 'od';
+  answerLanguageVersion: 1;
   dotVoiceId: string;
   dotVoicePreset: 'shubh' | 'ritu' | 'custom';
   dotVoiceLanguage: 'en-IN' | 'hi-IN' | 'od-IN';
   /** Cloud AI (Sarvam / Google) or none by default — no local models required. */
   aiEngine: 'none' | 'sarvam' | 'google' | 'local';
   sttMode: SttMode;
+  speechLanguage: 'auto' | 'hi' | 'or' | 'en';
+  speechLanguageVersion: 1;
+  cloudSummary: boolean;
   consentLanguage: 'en-IN' | 'hi-IN' | 'or-IN';
   speakConsent: boolean;
   preferShizuku: boolean;
@@ -60,12 +64,16 @@ export const DEFAULT_SETTINGS: Settings = {
   googleKey: '',
   callAnswerEngine: 'selected',
   aiWorkflow: 'split',
-  answerLanguage: 'hi',
+  answerLanguage: 'en',
+  answerLanguageVersion: 1,
   dotVoiceId: '',
   dotVoicePreset: 'shubh',
   dotVoiceLanguage: 'en-IN',
   aiEngine: 'none',
-  sttMode: 'auto',
+  sttMode: 'device',
+  speechLanguage: 'auto',
+  speechLanguageVersion: 1,
+  cloudSummary: false,
   consentLanguage: 'hi-IN',
   speakConsent: true,
   preferShizuku: true,
@@ -149,8 +157,17 @@ export async function deleteCall(id: string): Promise<void> {
 
 export async function getSettings(): Promise<Settings> {
   const raw = await AsyncStorage.getItem(SETTINGS_KEY);
-  const settings = raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : { ...DEFAULT_SETTINGS };
-  if (settings.answerLanguage !== 'hi' && settings.answerLanguage !== 'hinglish' && settings.answerLanguage !== 'od') {
+  const saved: Partial<Settings> = raw ? JSON.parse(raw) : {};
+  const settings = { ...DEFAULT_SETTINGS, ...saved };
+  if (saved.answerLanguageVersion !== 1) {
+    settings.answerLanguageVersion = 1;
+    settings.answerLanguage = DEFAULT_SETTINGS.answerLanguage;
+  }
+  if (saved.speechLanguageVersion !== 1 || !['auto', 'hi', 'or', 'en'].includes(settings.speechLanguage)) {
+    settings.speechLanguageVersion = 1;
+    settings.speechLanguage = DEFAULT_SETTINGS.speechLanguage;
+  }
+  if (settings.answerLanguage !== 'en' && settings.answerLanguage !== 'hi' && settings.answerLanguage !== 'hinglish' && settings.answerLanguage !== 'od') {
     settings.answerLanguage = DEFAULT_SETTINGS.answerLanguage;
   }
   return settings;

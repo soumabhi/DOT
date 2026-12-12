@@ -5,12 +5,15 @@ import { chatWithGoogle } from './googleAi';
 import { chatWithSarvam } from './stt';
 import { reminderFields } from './reminderFields';
 import { answerProvider } from './providerRoles';
+import { proposeWithUdgam } from './udgamTools';
 
 export type CallQuery = { contact?: string; from?: string; through?: string; direction?: 'in' | 'out'; operation: 'list' | 'count' | 'answer' };
 export type DotTool =
   | { name: 'query_calls'; args: CallQuery }
   | { name: 'draft_reminder'; args: { title: string; date?: string; time?: string } }
   | { name: 'list_reminders'; args: { from?: string; through?: string } }
+  | { name: 'schedule_alert'; args: { kind: 'reminder' | 'alarm'; title: string; date?: string; time?: string } }
+  | { name: 'daily_recap'; date: string }
   | { name: 'chat' };
 
 const str = { type: 'string' };
@@ -100,23 +103,39 @@ function parseTool(value: any): DotTool | undefined {
 }
 
 export async function routeDotTool(q: string, recordings: Recording[], settings: Settings, useCloud: boolean, signal?: AbortSignal, now = new Date()): Promise<DotTool> {
+  q = q.trim().replace(/^(?:hey[ ,]+)?(?:dot|डॉट)[ ,]+/i, '').replace(/[।॥]+$/u, '.').trim();
+  const dailyRecap = /^(?:what (?:did (?:i|we|you) do|happened) today|(?:give me |show me )?(?:a |my )?(?:daily recap|today(?:'s)? (?:recap|activity))|aaj (?:kya(?:[- ]kya)? (?:hua|kiya)|(?:ka |ki )?(?:recap|summary))(?: batao| dikhao)?|आज क्या(?:[\s-]+क्या)?\s*(?:हुआ|किया))[.!?\s]*$/i.test(q.trim());
+  if (dailyRecap) return { name: 'daily_recap', date: localDate(now) };
   const contact = matchContact(q, recordings);
   const fields = reminderFields(q, now);
   const clock = `${localDate(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const recallRequest = /^(?:please\s+)?remind me (?:what|who|when|where|why|how|whether)\b/i.test(q);
+  const blockedWrite = /["“”]|\b(?:don['’]?t|do not|never|if|should|could you tell|how (?:do|can)|bol[ae]|kaha|mat)\b|मत|नहीं|कहा|बोला|ନାହିଁ/i.test(q);
+  const directReminder = /^(?:dot[ ,]+)?(?:please\s+)?(?:remind me\b|set (?:a |an )?reminder\b)|(?:\b(?:reminder (?:laga|daal|set)(?: do| karo| kar do)|yaad dila(?: do| dena))|याद दिला(?: दो| देना|ओ)|(?:रिमाइंडर|reminder)\s*(?:लगा दो|सेट करो)|ମନେ ପକାଇଦିଅ)[.!\s]*$/i.test(q);
+  const directAlarm = /^(?:dot[ ,]+)?(?:please\s+)?(?:set (?:an? )?alarm\b|wake me up\b)|(?:\balarm (?:laga|set)(?: do| karo| kar do)|(?:अलार्म|alarm)\s*(?:लगा दो|सेट करो)|ଆଲାର୍ମ ସେଟ୍ କର)[.!\s]*$/i.test(q);
+  if (!recallRequest && !blockedWrite && (directAlarm || directReminder)) {
+    const kind = directAlarm ? 'alarm' : 'reminder';
+    const title = q.replace(/^(?:dot[ ,]+)?(?:please\s+)?(?:remind me(?:\s+to)?|set (?:an? )?(?:reminder|alarm)(?:\s+to)?|wake me up)\s*/i, '')
+      .replace(/\s+(?:ka )?(?:reminder|alarm) (?:laga|daal|set)(?: do| karo| kar do)[.!\s]*$/i, '').trim();
+    return { name: 'schedule_alert', args: {
+      kind, title: kind === 'alarm' ? 'Alarm' : title.slice(0, 200) || 'Reminder',
+      date: fields.date || namedDate(q, now), time: fields.time,
+    } };
+  }
   const explicitDates = [...q.matchAll(/\b\d{4}-\d{2}-\d{2}\b/g)].map(match => validDate(match[0])).filter((item): item is string => !!item);
   const previousDay = new Date(now);
   previousDay.setDate(previousDay.getDate() - 1);
   const period = explicitDates[0] || namedDate(q, now) || (/\b(yesterday|kal)\b|बीते कल|कल.*(?:था|थी|किया|आया)|ଗତକାଲି/i.test(q) ? localDate(previousDay)
     : /\b(today|aaj)\b|आज|ଆଜି/i.test(q) ? localDate(now) : undefined);
-  const reminder = /\b(remind me|set (?:a |an )?reminder|yaad dila|reminder laga|reminder set)\b|याद दिला|रिमाइंडर.*(?:लग|सेट)|ମନେ ପକା/i.test(q);
+  const reminder = !recallRequest && /\b(remind me|set (?:a |an )?reminder|yaad dila|reminder laga|reminder set|reminder daal)\b|याद दिला|रिमाइंडर.*(?:लग|सेट)|ମନେ ପକା/i.test(q);
   const listing = /\b(my reminders|show.*reminders|list.*reminders|pending reminders)\b|रिमाइंडर.*(?:दिखा|बताओ)|कौन.*रिमाइंडर/i.test(q);
   const callWords = /\b(calls?|called|recordings?|transcripts?|voice notes?|baat ki|baat hui)\b|कॉल|रिकॉर्डिंग|फोन|बात (?:की|हुई|किए)|ଫୋନ|କଲ୍/i.test(q);
   const operation = /\b(how many|count|kitne|kitni)\b|कितने|कितनी|କେତେ/i.test(q) ? 'count'
-    : /\b(who called|list|show.*calls)\b|किसने (?:फोन|कॉल)|कॉल.*दिखा/i.test(q) ? 'list' : 'answer';
+    : /\b(who called|list|show.*calls|dikhao|dikhana|dikha do)\b|किसने (?:फोन|कॉल)|कॉल.*दिखा|दिखा दो/i.test(q) ? 'list' : 'answer';
   const direction = /\bincoming\b/i.test(q) ? 'in' : /\boutgoing\b/i.test(q) ? 'out' : undefined;
   const expected = listing ? 'list_reminders' : reminder ? 'draft_reminder' : contact || callWords ? 'query_calls' : undefined;
-  if (reminder && !listing && fields.date && fields.time) return { name: 'draft_reminder', args: {
-    title: q.replace(/^(?:(?:please\s+)?remind me(?:\s+to)?|मुझे|mujhe)\s*/i, '').slice(0, 200), ...fields } };
+  if (reminder && !listing) return { name: 'draft_reminder', args: {
+    title: q.replace(/^(?:(?:please\s+)?remind me(?:\s+to)?|मुझे|mujhe)\s*/i, '').slice(0, 200), ...fields, date: fields.date || namedDate(q, now) } };
   if (!reminder && (contact || callWords) && (period || contact) &&
       (!/\b(last|next|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|between|since)\b|हफ्त|महीन/i.test(q) || explicitDates.length === 2)) {
     return { name: 'query_calls', args: { contact, from: period, through: explicitDates[1] ?? period, direction, operation } };
@@ -124,12 +143,25 @@ export async function routeDotTool(q: string, recordings: Recording[], settings:
   if (listing && (period || !/\b(week|month)\b|हफ्त|महीन/i.test(q))) return { name: 'list_reminders', args: { from: period, through: explicitDates[1] ?? period } };
 
   const instructions = `Local time is ${clock}. Route this request using the English tool descriptions. Input can be English, Hindi, Hinglish, or Odia. Resolve explicit month names and relative dates using local time. Never invent a missing time. Prefer a call lookup when asked what a person said, agreed to, or whether a discussed task was complete.`;
+  if (expected && !signal?.aborted) {
+    try {
+      const proposal = parseTool(await proposeWithUdgam(q, instructions +
+        ' Respond with JSON containing name and args. Select only a tool in this schema: ' + JSON.stringify(tools), signal));
+      if (proposal?.name === 'query_calls' && expected === 'query_calls' &&
+          (!proposal.args.contact || contact) && (proposal.args.from || proposal.args.through)) {
+        return { ...proposal, args: { ...proposal.args, contact, direction, operation } };
+      }
+      if (proposal?.name === 'list_reminders' && expected === 'list_reminders' &&
+          (proposal.args.from || proposal.args.through)) return proposal;
+    } catch { /* The bundled Needle and local matching remain available. */ }
+  }
   const needle = NativeModules.DotNeedle as { route: (input: string, schema: string, instructions: string) => Promise<string> } | undefined;
   if (needle && /^[\x00-\x7F]+$/.test(q) && !signal?.aborted) {
     try {
       const result = JSON.parse(await needle.route(q, JSON.stringify(tools), instructions));
       const plan = parseTool(result.function_calls?.[0]);
-      if (result.success === true && plan && plan.name !== 'chat' && (!expected || plan.name === expected)) return plan;
+      if (result.success === true && plan && plan.name !== 'chat' && (!expected || plan.name === expected)) return plan.name === 'draft_reminder'
+        ? { ...plan, args: { ...plan.args, date: fields.date || namedDate(q, now), time: fields.time } } : plan;
     } catch { /* Continue with cloud or local matching. */ }
   }
   if (useCloud && !signal?.aborted) {
@@ -141,10 +173,10 @@ export async function routeDotTool(q: string, recordings: Recording[], settings:
         ? await chatWithGoogle(settings.googleKey, messages, 1000, signal, true)
         : await chatWithSarvam(settings.sarvamKey, messages, 1500, signal);
       const plan = parseTool(JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)));
-      if (plan && plan.name !== 'chat' && (!expected || plan.name === expected)) return plan;
+      if (plan && plan.name !== 'chat' && (!expected || plan.name === expected)) return plan.name === 'draft_reminder'
+        ? { ...plan, args: { ...plan.args, date: fields.date || namedDate(q, now), time: fields.time } } : plan;
     } catch { /* Use the local result when the provider is unavailable. */ }
   }
-  if (reminder) return { name: 'draft_reminder', args: { title: q.slice(0, 200), date: fields.date || namedDate(q, now), time: fields.time } };
   if (listing) return { name: 'list_reminders', args: { from: period, through: explicitDates[1] ?? period } };
   if (contact || callWords) return { name: 'query_calls', args: { contact, from: period, through: explicitDates[1] ?? period, direction, operation } };
   return { name: 'chat' };

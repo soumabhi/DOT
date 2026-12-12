@@ -1,9 +1,10 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { ArrowLeft, AudioLines, ChevronDown, ChevronUp, KeyRound, MessageCircle, Sparkles, Volume2, Workflow } from 'lucide-react-native';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { chatWithSarvam } from '../services/stt';
 import { chatWithGoogle, transcribeWithGoogle } from '../services/googleAi';
+import { transcribeWithShruti } from '../services/voiceInput';
 import { speakAsDot } from '../services/dotVoice';
 import { splitProviders } from '../services/providerRoles';
 import { Device } from '../native/Device';
@@ -28,10 +29,10 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
     getSettings().then(current => {
       setSettings(current);
       setVoiceId(current.dotVoiceId);
-    }).catch(() => Alert.alert('Settings unavailable', 'Reopen Call text and summaries.'));
+    }).catch(() => Alert.alert('Settings unavailable', 'Reopen Call Config.'));
   }, []);
 
-  if (!settings) return <Screen><Header title="Call text and summaries" onBack={onBack} BackIcon={ArrowLeft} /></Screen>;
+  if (!settings) return <Screen><Header title="Call Config" onBack={onBack} BackIcon={ArrowLeft} /></Screen>;
   const current = settings;
   const both = !!current.googleKey.trim() && !!current.sarvamKey.trim();
   const mode: Mode = splitProviders(current) ? 'split' : current.aiEngine === 'local' ? 'none' : current.aiEngine;
@@ -102,8 +103,41 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
     }
   };
 
+  const testSpeech = async () => {
+    setWorking(true);
+    setStatus({ text: 'Testing Shruti on this phone…' });
+    let path: string | undefined;
+    try {
+      if (current.speechLanguage === 'auto') {
+        for (const [tag, expected] of [['hi-IN', 'hi'], ['or-IN', 'or']] as const) {
+          path = await Device.bundledSample(tag);
+          const { text, route } = await transcribeWithShruti(path, current);
+          await RNFS.unlink(path).catch(() => {});
+          path = undefined;
+          if (!text || route.evidence !== 'detected' || route.language !== expected) {
+            throw new Error(`Automatic detection did not verify ${expected === 'hi' ? 'Hindi' : 'Odia'}.`);
+          }
+        }
+        setStatus({ text: 'Automatic detection passed for Hindi and Odia. Both samples were transcribed on this phone.' });
+        return;
+      }
+      path = current.speechLanguage === 'en'
+        ? await Device.synthesizeSample('Please call Akash tomorrow.', 'en-IN')
+        : await Device.bundledSample(current.speechLanguage === 'or' ? 'or-IN' : 'hi-IN');
+      const { text } = await transcribeWithShruti(path, current);
+      if (!text) throw new Error('Shruti returned no speech for the sample.');
+      setStatus({ text: `On-phone result: ${text}` });
+    } catch (error) {
+      setStatus({ text: (error as Error).message, error: true });
+    } finally {
+      if (path) await RNFS.unlink(path).catch(() => {});
+      setWorking(false);
+    }
+  };
+
   const preview = () => {
     const examples = {
+      en: 'Here are the main points from your last call.',
       hi: 'नमस्ते। आपकी कॉल की मुख्य बातें यहाँ हैं।',
       hinglish: 'Hi. Aapki last call ke main points yahan hain.',
       od: 'ନମସ୍କାର। ଆପଣଙ୍କ କଲ୍‌ର ମୁଖ୍ୟ କଥାଗୁଡ଼ିକ ଏଠାରେ ଅଛି।',
@@ -112,8 +146,36 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
   };
 
   return (
-    <Screen scrollTitle="Call text and summaries">
-      <Header title="Call text and summaries" onBack={onBack} BackIcon={ArrowLeft} />
+    <Screen scrollTitle="Call Config">
+      <Header title="Call Config" onBack={onBack} BackIcon={ArrowLeft} />
+      {status ? <Card><View accessibilityLiveRegion="polite"><T v="caption" color={status.error ? p.rec : p.primary}>{status.text}</T></View></Card> : null}
+
+      <Card>
+        <T v="heading">Speech recognition</T>
+        <T v="caption" color={p.sub}>Auto checks the spoken language on this phone before choosing a Shruti model. DOT transcribes the whole recording with that model.</T>
+        <Segmented value={current.speechLanguage} options={[
+          { value: 'auto', label: 'Auto' },
+          { value: 'hi', label: 'Hindi / Hinglish' },
+          { value: 'or', label: 'Odia' },
+          { value: 'en', label: 'English' },
+        ]} onChange={speechLanguage => void persist({ speechLanguage })} />
+        <Segmented value={current.sttMode} options={[
+          { value: 'device', label: 'On phone' },
+          { value: 'auto', label: 'Fallback' },
+          { value: 'cloud', label: 'Cloud' },
+        ]} onChange={sttMode => void persist({ sttMode })} />
+        <T v="caption" color={p.sub}>Fallback can send audio to your configured provider if local transcription fails or returns no text.</T>
+        <Button title="Test on-phone speech" kind="secondary" disabled={working} onPress={testSpeech} />
+      </Card>
+
+      <Card>
+        <T v="heading">Call summaries</T>
+        <Segmented value={current.cloudSummary ? 'cloud' : 'local'} options={[
+          { value: 'local', label: 'Basic recap' },
+          { value: 'cloud', label: 'Cloud Hinglish' },
+        ]} onChange={value => void persist({ cloudSummary: value === 'cloud' })} />
+        <T v="caption" color={p.sub}>Cloud Hinglish sends the transcript text for a Roman Hinglish recap. It also offers an edited copy for short transcripts. The original stays available.</T>
+      </Card>
 
       <Card>
         <View style={styles.row}>
@@ -131,8 +193,8 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
         ]} onChange={selectMode} />
         {mode === 'split' ? (
           <View style={[styles.roles, { backgroundColor: p.surfaceAlt }]}>
-            <View style={styles.row}><AudioLines size={16} color={p.primary} /><T v="label" style={styles.grow}>Transcription</T><T v="caption" color={p.sub}>Gemini 3.5</T></View>
-            <View style={styles.row}><MessageCircle size={16} color={p.primary} /><T v="label" style={styles.grow}>Answers and voice</T><T v="caption" color={p.sub}>Sarvam</T></View>
+            <View style={styles.row}><AudioLines size={16} color={p.primary} /><T v="label" style={styles.grow}>Cloud speech</T><T v="caption" color={p.sub}>Gemini 3.5</T></View>
+            <View style={styles.row}><MessageCircle size={16} color={p.primary} /><T v="label" style={styles.grow}>Cloud answers</T><T v="caption" color={p.sub}>Sarvam</T></View>
             <View style={styles.row}><Sparkles size={16} color={p.primary} /><T v="label" style={styles.grow}>Tool selection</T><T v="caption" color={p.sub}>Needle 3 · on device</T></View>
           </View>
         ) : null}
@@ -140,7 +202,7 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
         {mode === 'split' || (mode === 'google' && !!current.googleKey.trim()) ? (
           <Button title={mode === 'split' ? 'Test split workflow' : 'Test Gemini Transcribe'} kind="secondary" disabled={working} onPress={testWorkflow} />
         ) : null}
-        {status ? <View accessibilityLiveRegion="polite"><T v="caption" color={status.error ? p.rec : p.primary}>{status.text}</T></View> : null}
+
       </Card>
 
       <Card>

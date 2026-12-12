@@ -262,13 +262,14 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
         </View>
       </Section>
 
-      <Section title="Call text and summaries" footer="Google Gemini or Sarvam can turn recordings into text and summaries. The service you choose receives the audio when you use it.">
+      <Section title="Call tools" footer="Choose on-phone speech or a cloud provider. Summary and answer language are managed separately.">
         <ToggleRow Icon={Sparkles} title="AI answers and transcription" subtitle="Enables generated answers in Ask DOT and the transcription action on saved calls." value={prefs.aiEnabled} onChange={v => set({ aiEnabled: v })} />
         <View style={styles.field}>
           <T v="label">Answer language</T>
           <Segmented
-            value={answerLanguage ?? 'hi'}
+            value={answerLanguage ?? 'en'}
             options={[
+              { value: 'en', label: 'English', disabled: savingLanguage || !answerLanguage },
               { value: 'hi', label: 'Hindi', disabled: savingLanguage || !answerLanguage },
               { value: 'hinglish', label: 'Hinglish', disabled: savingLanguage || !answerLanguage },
               { value: 'od', label: 'Odia', disabled: savingLanguage || !answerLanguage },
@@ -286,7 +287,7 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
             }}
           />
         </View>
-        <Row Icon={Cpu} title="Connect Google Gemini or Sarvam" subtitle="Choose a service and enter the key from your account." onPress={onOpenModels} />
+        <Row Icon={Cpu} title="Call Config" subtitle="Choose a speech language, cloud fallback, and summary style." onPress={onOpenModels} />
       </Section>
 
       <T v="caption" color={p.faint} style={{ textAlign: 'center', marginTop: space.md }}>Call Recorder · v1.0</T>

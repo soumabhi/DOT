@@ -26,7 +26,7 @@ import { bytes, duration, fullDate, MODE_LABEL } from '../ui/format';
 import { space, useTheme } from '../ui/theme';
 import { useUi } from '../ui/prefs';
 import { getCall, getSettings, type CallRecord } from '../services/storage';
-import { speechProvider } from '../services/voiceInput';
+import { canUseSpeech, speechProvider } from '../services/voiceInput';
 import { identifyCallSpeakers, nameCallSpeakers, onCallUpdated, processCall } from '../services/pipeline';
 
 const SPEEDS = [1, 1.25, 1.5, 2];
@@ -83,7 +83,7 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
     CR.waveform(id, 90).then(setPeaks).catch(() => {});
     getCall(id).then(setAi).catch(() => {});
     getSettings().then(settings => {
-      setCanTranscribe(!!speechProvider(settings));
+      setCanTranscribe(canUseSpeech(settings));
       const google = speechProvider(settings) === 'google';
       setCanIdentify(google || !!settings.sarvamKey.trim());
       setSpeakerProviderName(google ? 'Gemini 3.5 Transcribe' : 'Sarvam Batch');
@@ -152,8 +152,8 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
     setStartingTranscript(true);
     try {
       const settings = await getSettings();
-      if (!speechProvider(settings)) {
-        Alert.alert('Cloud AI not connected', 'Open Settings → Cloud AI and add your Google Gemini or Sarvam API key.');
+      if (!canUseSpeech(settings)) {
+        Alert.alert('Transcription unavailable', 'Check Call Config in Settings.');
         return;
       }
       await processCall(id, rec);
@@ -210,8 +210,8 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
             <>
               <T v="body" color={ai?.error ? p.rec : p.sub}>
                 {ai?.error ?? (!prefs.aiEnabled ? 'Turn on AI answers and transcription in Settings to create a transcript.'
-                  : !canTranscribe ? 'Connect Gemini or Sarvam in Settings to turn this recording into text.'
-                    : 'No transcript yet. Your selected service will receive this recording to transcribe it.')}
+                  : !canTranscribe ? 'Enable speech in Settings to turn this recording into text.'
+                    : 'No transcript yet. DOT uses the speech mode you selected in Call Config.')}
               </T>
               {canStart && ai?.status !== 'done' ? (
                 <Button title={ai?.status === 'error' ? 'Retry' : 'Transcribe'} Icon={Sparkles} kind="secondary" onPress={analyze} />
@@ -220,6 +220,7 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
           ) : null}
           {ai && hasTranscript ? (
             <>
+              {ai.transcriptEngine ? <T v="caption" color={p.sub}>{ai.transcriptEngine}</T> : null}
               <Button title="Ask this call" Icon={Sparkles} onPress={() => onAskCall(rec)} />
               <Button title={playing ? 'Pause recording' : 'Play recording'} Icon={playing ? Pause : Play} kind="secondary" onPress={togglePlay} />
               {ai.summaryEngine === 'On-phone AI' ? (
@@ -245,6 +246,12 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                   <Button title="Review reminder" kind="secondary"
                     onPress={() => onReminder({ recordingId: id, title: ai.ai?.followUp.slice(0, 200) ?? '', phrase: ai.ai?.followUp, referenceTime: rec.startedAt })} />
                 </>
+              ) : null}
+              {ai.ai?.cleanedTranscript ? (
+                <Card>
+                  <T v="label" color={p.sub}>AI-EDITED TRANSCRIPT</T>
+                  <T v="body" selectable>{ai.ai.cleanedTranscript}</T>
+                </Card>
               ) : null}
               <T v="label" color={p.sub}>{speakers.length ? 'SPEAKER TRANSCRIPT' : 'FULL TRANSCRIPT'}</T>
               {speakerProgress ? <View style={st.row}><ActivityIndicator color={p.primary} /><T v="caption" color={p.sub}>{speakerProgress}</T></View> : null}
@@ -358,6 +365,7 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
         <T v="label" color={p.sub}>DETAILS</T>
         <View style={[st.row, { flexWrap: 'wrap' }]}>
           <Badge label={MODE_LABEL[rec.captureMode] ?? rec.captureMode} tone={rec.oneSided ? p.warn : p.ok} />
+          {rec.oneSided ? <Badge label="One side captured" tone={p.warn} /> : null}
           <Badge label={rec.codecLabel} tone={p.primary} />
           <Badge label={`${rec.sampleRate / 1000} kHz`} />
           <Badge label={rec.channels === 2 ? 'Stereo' : 'Mono'} />

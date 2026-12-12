@@ -9,6 +9,7 @@ import { modelPath } from './models';
 import { transcribeWithSarvam } from './stt';
 import { transcribeWithGoogle } from './googleAi';
 import { splitProviders } from './providerRoles';
+import { speechProvider, transcribeWithShruti } from './voiceInput';
 import type { Settings } from './storage';
 
 // Omnilingual ASR accepts at most ~40 s of audio per pass; Sarvam's sync API ~30 s.
@@ -66,6 +67,15 @@ export async function transcribeCall(
   settings: Settings,
   onProgress: (msg: string) => void,
 ): Promise<TranscribeResult> {
+  if (settings.sttMode !== 'cloud') {
+    try {
+      const { text, engine } = await transcribeWithShruti(wavPath, settings, undefined, onProgress);
+      if (text || settings.sttMode === 'device' || !speechProvider(settings)) return { text, engine };
+    } catch (error) {
+      if (settings.sttMode === 'device' || !speechProvider(settings)) throw error;
+    }
+  }
+
   if (settings.aiEngine === 'none') {
     throw new Error('Choose Sarvam or Google API in Settings → Cloud AI first.');
   }

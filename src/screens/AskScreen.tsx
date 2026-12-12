@@ -4,12 +4,13 @@ import { ArrowLeft, ArrowUp, AudioLines, Mic, Play, Square, Volume2 } from 'luci
 import { answerQuestion } from '../services/rag';
 import { CR, usePlayer, type Recording } from '../native/CallRecorder';
 import { Reminders, type ReminderDraft } from '../native/Reminders';
+import { parseReminderTime } from '../services/reminderFields';
 import { dateBounds, matchContact, routeDotTool } from '../services/askTools';
 import { speakAsDot, stopDotVoice } from '../services/dotVoice';
 import { getCall, getSettings, listCalls } from '../services/storage';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { Device } from '../native/Device';
-import { speechProvider, transcribeQuestion } from '../services/voiceInput';
+import { canUseSpeech, speechProvider, transcribeQuestion } from '../services/voiceInput';
 import { answerFrom, answerGeneralQuestion, answerThisCall } from '../services/llm';
 import { Header, Input, ScrollFade, T, useScrollFade } from '../ui/components';
 import { duration } from '../ui/format';
@@ -21,7 +22,7 @@ type Source = { callId: string; label: string; startedAt: number; text: string; 
 type ChatMsg = { id: string; role: 'user' | 'assistant'; text: string; sources?: Source[] };
 
 const SUGGESTIONS = [
-  'Summarize my calls today',
+  'Aaj kya kya hua?',
   'Who called yesterday?',
   'Remind me to follow up tomorrow at noon',
 ];
@@ -127,9 +128,55 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
 
     try {
       const [settings, recordings] = await Promise.all([getSettings(), CR.list()]);
-      const hasCloud = cloudEnabled && !!speechProvider(settings);
+      const hasCloud = cloudEnabled && settings.sttMode !== 'device' && !!speechProvider(settings);
       const tool = await routeDotTool(q, selectedCall ? [selectedCall] : recordings, settings, hasCloud, signal);
       if (signal?.aborted) return;
+      if (tool.name === 'daily_recap') {
+        const { start, end } = dateBounds(tool.date, tool.date);
+        const [calls, reminders] = await Promise.all([listCalls({ start, end }), Reminders.list()]);
+        if (signal?.aborted) return;
+        const today = recordings.filter(r => r.startedAt >= start && r.startedAt < end);
+        const callsById = new Map(calls.map(call => [call.id, call]));
+        const due = reminders.filter(r => r.dueAt >= start && r.dueAt < end);
+        const sources = today.slice(0, 8).map(recording => {
+          const call = callsById.get(recording.id);
+          const excerpt = call?.summaryText || call?.summary?.highlights[0] || call?.transcript;
+          return {
+            callId: recording.id,
+            startedAt: recording.startedAt,
+            label: recording.displayName,
+            text: excerpt?.slice(0, 260) || 'No transcript yet.',
+          };
+        });
+        const notes = today.filter(r => r.direction === 'manual').length;
+        const lines = [
+          `Today you saved ${today.length - notes} call recordings and ${notes} voice notes. ${due.length} reminders are due today.`,
+          ...sources.map(source => {
+            const time = new Date(source.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            return `${time} — ${source.label}: ${source.text}`;
+          }),
+          ...due.slice(0, 5).map(r => `${new Date(r.dueAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} — ${r.title} (${r.state})`),
+        ];
+        return replyTo(lines.join('\n'), sources);
+      }
+      if (tool.name === 'schedule_alert') {
+        const { kind, title, date, time } = tool.args;
+        if (!date || !time) return replyTo(`Please repeat the ${kind} with ${!date && !time ? 'the date and time' : !date ? 'the date' : 'an unambiguous time such as 5 PM'}.`);
+        const dueAt = parseReminderTime(date, time);
+        if (dueAt === null || dueAt <= Date.now()) return replyTo('Please choose a valid future date and time.');
+        const recordingId = selectedCall?.id ?? null;
+        const existing = (await Reminders.list()).find(item => item.state === 'pending' &&
+          item.recordingId === recordingId && item.dueAt === dueAt && item.title === title);
+        if (signal?.aborted) return;
+        const when = new Date(dueAt).toLocaleString([], {
+          weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+        });
+        if (existing) return replyTo(`That ${kind} is already saved for ${when}.`);
+        const result = await Reminders.save(null, title, dueAt, recordingId, kind === 'alarm');
+        const notice = !result.notifications ? ' DOT notifications are off.' :
+          kind === 'alarm' && !result.exact ? ' Android exact-alarm access is off, so this alert may arrive late.' : '';
+        return replyTo(`Saved ${kind} for ${when}: ${title}.${notice}`);
+      }
       if (tool.name === 'draft_reminder') {
         const { title, date, time } = tool.args;
         onReminder({ recordingId: selectedCall?.id ?? null, title, date, time });
@@ -149,7 +196,13 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
         const call = await getCall(selectedCall.id);
         if (requestSignal?.aborted) return;
         if (!call?.transcript?.trim() && !call?.segments?.length) return replyTo('Open this call’s transcript and transcribe it first.');
-        if (!cloudEnabled || !speechProvider(settings)) return replyTo('Enable AI and connect Sarvam or Gemini in Settings to answer questions about this call.');
+        if (!hasCloud) {
+          const offline = answerQuestion(q, [call]);
+          return replyTo(offline.sources.length
+            ? 'I found matching passages in the original transcript.' : offline.text, offline.sources.map(source => ({
+            ...source, label: selectedCall.displayName,
+          })));
+        }
         setStatusText('Checking this transcript…');
         const result = await answerThisCall(call, q, scopedQuestions.current, settings, requestSignal);
         if (requestSignal?.aborted) return;
@@ -166,7 +219,7 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
       const followUp = /^(?:and\b|also\b|what about\b|\u0914\u0930|\u092b\u093f\u0930|\u0b24\u0b3e\u0b2a\u0b30\u0b47)/i.test(q);
       const priorIds = new Set(tool.name === 'chat' && followUp ? previous?.sources?.map(source => source.callId) : []);
       if (tool.name === 'chat' && !priorIds.size) {
-        if (!hasCloud) return replyTo('Connect Sarvam or Gemini in Settings to ask a general question.');
+        if (!hasCloud) return replyTo('General questions need a cloud provider. Enable cloud access in Call Config.');
         setStatusText('Preparing an answer...');
         const answer = await answerGeneralQuestion(q, generalHistory.current, settings);
         if (!signal?.aborted) {
@@ -272,12 +325,8 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
       const text = (await transcribeQuestion(path, settings, controller.signal)).trim();
       if (controller.signal.aborted) return;
       if (!text) throw new Error('DOT did not hear a question. Try speaking closer to the microphone.');
-      if (!conversation) {
-        setDraft(text);
-        return;
-      }
       const reply = await ask(text, controller.signal);
-      if (conversation && reply && !controller.signal.aborted) {
+      if (reply && !controller.signal.aborted) {
         const duration = await speakAsDot(reply, settings, controller.signal);
         if (duration > 0) await new Promise<void>(resolve => setTimeout(resolve, duration + 250));
       }
@@ -300,8 +349,7 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
     setMicState('starting');
     try {
       const settings = await getSettings();
-      const provider = speechProvider(settings);
-      if (!cloudEnabled || !provider) throw new Error('Enable AI tools and connect Gemini or Sarvam in Settings → Cloud AI.');
+      if (!cloudEnabled || !canUseSpeech(settings)) throw new Error('Enable AI tools and check Call Config in Settings.');
       const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
       permissionPrompt.current = true;
       const result = await PermissionsAndroid.request(permission).finally(() => { permissionPrompt.current = false; });

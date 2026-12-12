@@ -119,15 +119,16 @@ async function runPipeline(callId: string): Promise<void> {
 
     if (!text.trim()) {
       await update(call, {
-        status: 'done',
+        status: 'error',
+        transcript: undefined,
         progress: undefined,
-        error: 'No speech detected in the recording.',
+        error: 'No speech detected. Check the speech language and retry.',
       });
       return;
     }
 
     // 2. AI summary
-    const isCloud = settings.aiEngine === 'sarvam' || settings.aiEngine === 'google';
+    const isCloud = settings.cloudSummary && (settings.aiEngine === 'sarvam' || settings.aiEngine === 'google');
     if (isCloud || (settings.aiEngine === 'local' && (await isLlmReady()))) {
       await update(call, { progress: 'Writing summary…' });
       try {

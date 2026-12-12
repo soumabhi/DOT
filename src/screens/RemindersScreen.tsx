@@ -3,20 +3,12 @@ import { Alert, AppState, PermissionsAndroid, Platform, StyleSheet, View } from 
 import { ArrowLeft, Bell, CalendarPlus } from 'lucide-react-native';
 import { Reminders, type Reminder, type ReminderDraft } from '../native/Reminders';
 import { Button, Card, Header, Input, Screen, Section, T, ToggleRow } from '../ui/components';
-import { reminderFields } from '../services/reminderFields';
+import { parseReminderTime, reminderFields } from '../services/reminderFields';
 import { space, useTheme } from '../ui/theme';
 
 const pad = (value: number) => String(value).padStart(2, '0');
 const dateInput = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 const timeInput = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-
-function parseTime(day: string, time: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) return null;
-  const value = new Date(`${day}T${time}:00`);
-  return Number.isFinite(value.getTime()) && dateInput(value) === day && timeInput(value) === time
-    ? value.getTime()
-    : null;
-}
 
 export default function RemindersScreen({ draft, onBack, onRecording }: {
   draft?: ReminderDraft;
@@ -62,7 +54,7 @@ export default function RemindersScreen({ draft, onBack, onRecording }: {
 
   const store = async () => {
     if (busy) return;
-    const dueAt = parseTime(day.trim(), time.trim());
+    const dueAt = parseReminderTime(day.trim(), time.trim());
     if (!title.trim() || dueAt === null || dueAt <= Date.now()) {
       Alert.alert('Check your reminder', 'Enter a title, a future date (YYYY-MM-DD), and a time in 24-hour format (HH:MM).');
       return;

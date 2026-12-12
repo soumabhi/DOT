@@ -86,3 +86,8 @@ yarn-error.log
 /build-log.txt
 /DOT-TEST-GUIDE.md
 /README.md
+
+/.local-models/
+/android/app/src/main/assets/dot-shruti/*.cact
+/android/app/src/main/assets/dot-udgam/*.gguf
+/android/app/src/main/assets/dot-lid/*.onnx
