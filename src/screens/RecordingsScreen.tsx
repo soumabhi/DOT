@@ -1,3 +1,5 @@
+import { listCalls } from '../services/storage';
+import { onCallUpdated } from '../services/pipeline';
 import { removeRecordings } from '../services/removeRecordings';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, SectionList, StyleSheet, View } from 'react-native';
@@ -174,6 +176,29 @@ export default function RecordingsScreen({
   const [filter, setFilter] = useState<Filter>('all');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selecting = selected.size > 0;
+  const [callText, setCallText] = useState<Map<string, string[]>>(new Map());
+
+  useEffect(() => {
+    if (!searching) return;
+    let current = true;
+    let revision = 0;
+    const load = async () => {
+      const request = ++revision;
+      const calls = await listCalls().catch(() => null);
+      if (!calls || !current || request !== revision) return;
+      setCallText(new Map(calls.map(call => [
+        call.id,
+        [call.transcript, call.summaryText, call.ai?.cleanedTranscript, ...(call.ai?.keyPoints ?? [])]
+          .flatMap(text => text ? [text.toLowerCase()] : []),
+      ])));
+    };
+    void load();
+    const unsubscribe = onCallUpdated(() => void load());
+    return () => {
+      current = false;
+      unsubscribe();
+    };
+  }, [searching]);
 
   const sections = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -182,7 +207,8 @@ export default function RecordingsScreen({
       if (filter === 'out' && r.direction !== 'out') return false;
       if (filter === 'starred' && !r.starred) return false;
       if (!q) return true;
-      return [r.displayName, r.number, r.note].some(x => x?.toLowerCase().includes(q));
+      return [r.displayName, r.number, r.note].some(x => x?.toLowerCase().includes(q)) ||
+        !!callText.get(r.id)?.some(text => text.includes(q));
     });
     const groups = new Map<string, Recording[]>();
     for (const r of filtered) {
@@ -191,7 +217,7 @@ export default function RecordingsScreen({
       groups.get(k)!.push(r);
     }
     return [...groups.entries()].map(([title, data]) => ({ title, data }));
-  }, [items, query, filter]);
+  }, [items, query, filter, callText]);
 
   const phoneAllowed = status?.permissions.READ_PHONE_STATE && status?.permissions.READ_CALL_LOG;
   const ready = status?.ready && phoneAllowed;
@@ -297,7 +323,7 @@ export default function RecordingsScreen({
       ) : null}
 
       {searching ? (
-        <Input autoFocus placeholder="Search name, number or note" value={query} onChangeText={setQuery} />
+        <Input autoFocus accessibilityLabel="Search recordings and transcripts" placeholder="Search calls or transcript text" value={query} onChangeText={setQuery} />
       ) : null}
 
       <View style={st.libraryLabel}>

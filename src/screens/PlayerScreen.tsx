@@ -1,7 +1,7 @@
 import { removeRecordings } from '../services/removeRecordings';
 import type { ReminderDraft } from '../native/Reminders';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, Share, StyleSheet, View } from 'react-native';
 import {
   ArrowDownLeft,
   ArrowLeft,
@@ -64,6 +64,8 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
   const [speakerProviderName, setSpeakerProviderName] = useState('Sarvam Batch');
   const [speakerProgress, setSpeakerProgress] = useState('');
   const [startingTranscript, setStartingTranscript] = useState(false);
+  const [transcriptView, setTranscriptView] = useState<'Transcript' | 'Summary' | 'Cleaned'>('Transcript');
+  const [transcriptQuery, setTranscriptQuery] = useState('');
   const player = usePlayer();
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -73,6 +75,8 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
   const positionMs = mine ? (player.state === 'ended' ? durationMs : player.positionMs) : 0;
 
   useEffect(() => {
+    setTranscriptView('Transcript');
+    setTranscriptQuery('');
     const load = () =>
       CR.list().then(list => {
         const r = list.find(x => x.id === id) ?? null;
@@ -195,6 +199,32 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
   const dirColor = rec.direction === 'in' ? p.incoming : rec.direction === 'out' ? p.outgoing : p.sub;
 
   if (transcriptOpen) {
+    const segments = ai?.segments ?? [];
+    const speakerName = (speaker?: string) => speaker ? ai?.speakerNames?.[speaker] ?? speaker : '';
+    const query = transcriptQuery.trim().toLowerCase();
+    const matches = (text: string) => text.toLowerCase().includes(query);
+    const lines = segments.map((segment, index) => ({ segment, index }))
+      .filter(({ segment }) => matches(segment.text) || matches(speakerName(segment.speaker)));
+    const activeIndex = mine && (player.state === 'playing' || player.state === 'paused')
+      ? segments.findIndex((segment, index) => positionMs >= segment.startMs &&
+        positionMs < (segment.endMs ?? segments[index + 1]?.startMs ?? durationMs))
+      : -1;
+    const rawText = ai?.transcript ?? '';
+    const paragraphs = rawText.split(/\n+/).filter(line => line.trim() && matches(line));
+    const shareTranscript = async () => {
+      const text = segments.length ? segments.map(segment => {
+        const name = speakerName(segment.speaker);
+        return `[${duration(segment.startMs)}]${name ? ` ${name}:` : ''} ${segment.text}`;
+      }).join('\n\n') : rawText;
+      try {
+        await Share.share({ title: 'DOT transcript', message: text });
+      } catch {
+        Alert.alert('Could not share transcript');
+      }
+    };
+    const views = ai?.ai?.cleanedTranscript
+      ? (['Transcript', 'Summary', 'Cleaned'] as const)
+      : (['Transcript', 'Summary'] as const);
     return (
       <Screen scrollTitle="Transcript">
         <Header title="Transcript" subtitle={rec.displayName} onBack={() => onTranscriptChange(false)} BackIcon={ArrowLeft} />
@@ -220,58 +250,103 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
           ) : null}
           {ai && hasTranscript ? (
             <>
-              {ai.transcriptEngine ? <T v="caption" color={p.sub}>{ai.transcriptEngine}</T> : null}
-              <Button title="Ask this call" Icon={Sparkles} onPress={() => onAskCall(rec)} />
-              <Button title={playing ? 'Pause recording' : 'Play recording'} Icon={playing ? Pause : Play} kind="secondary" onPress={togglePlay} />
-              {ai.summaryEngine === 'On-phone AI' ? (
-                <T v="caption" color={p.warn}>The on-phone summary can be wrong or made up. Check it against the recording.</T>
-              ) : null}
-              {ai.summaryText && ai.summaryText !== 'unknown' ? (
-                <Card>
-                  <T v="label" color={p.sub}>CALL RECAP</T>
-                  <T v="body">{ai.summaryText}</T>
-                </Card>
-              ) : null}
-              {!!ai.ai?.keyPoints?.length && (
-                <Card>
-                  <T v="label" color={p.sub}>KEY POINTS</T>
-                  {ai.ai.keyPoints.map((point, index) => <T key={index} v="body">• {point}</T>)}
-                </Card>
-              )}
-              {ai.ai?.budget && ai.ai.budget !== 'unknown' ? <T v="body">Budget: {ai.ai.budget}</T> : null}
-              {ai.ai?.followUp && ai.ai.followUp !== 'unknown' ? (
+              <Card>
+                <View style={st.reviewPlayer}>
+                  <IconButton Icon={playing ? Pause : Play} label={playing ? 'Pause recording' : 'Play recording'}
+                    onPress={togglePlay} size={24} />
+                  <View style={st.reviewWaveform}>
+                    <Waveform peaks={peaks} progress={durationMs ? positionMs / durationMs : 0}
+                      onSeek={fraction => seek(fraction * durationMs)} />
+                    <T v="caption" color={p.sub}>{duration(positionMs)} / {duration(durationMs)}</T>
+                  </View>
+                </View>
+              </Card>
+              <View style={st.reviewTabs}>
+                {views.map(view => (
+                  <Pressable key={view} accessibilityRole="tab"
+                    accessibilityState={{ selected: transcriptView === view }}
+                    onPress={() => setTranscriptView(view)}
+                    style={[st.reviewTab, { backgroundColor: transcriptView === view ? p.primarySoft : p.surface }]}>
+                    <T v="label" color={transcriptView === view ? p.primary : p.sub}>{view}</T>
+                  </Pressable>
+                ))}
+              </View>
+              <Button title="Ask this call" Icon={Sparkles} kind="secondary" onPress={() => onAskCall(rec)} />
+              {transcriptView === 'Summary' ? (
                 <>
-                  <T v="label" color={p.sub}>FOLLOW-UP</T>
-                  <T v="body">{ai.ai.followUp}</T>
-                  <Button title="Review reminder" kind="secondary"
-                    onPress={() => onReminder({ recordingId: id, title: ai.ai?.followUp.slice(0, 200) ?? '', phrase: ai.ai?.followUp, referenceTime: rec.startedAt })} />
+                  {ai.summaryEngine === 'On-phone AI' ? (
+                    <T v="caption" color={p.warn}>The on-phone summary can be wrong or made up. Check it against the recording.</T>
+                  ) : null}
+                  {ai.summaryText && ai.summaryText !== 'unknown' ? (
+                    <Card>
+                      <T v="label" color={p.sub}>CALL RECAP</T>
+                      <T v="body">{ai.summaryText}</T>
+                    </Card>
+                  ) : null}
+                  {!!ai.ai?.keyPoints?.length && (
+                    <Card>
+                      <T v="label" color={p.sub}>KEY POINTS</T>
+                      {ai.ai.keyPoints.map((point, index) => <T key={index} v="body">• {point}</T>)}
+                    </Card>
+                  )}
+                  {ai.ai?.budget && ai.ai.budget !== 'unknown' ? <T v="body">Budget: {ai.ai.budget}</T> : null}
+                  {ai.ai?.followUp && ai.ai.followUp !== 'unknown' ? (
+                    <>
+                      <T v="label" color={p.sub}>FOLLOW-UP</T>
+                      <T v="body">{ai.ai.followUp}</T>
+                      <Button title="Review reminder" kind="secondary"
+                        onPress={() => onReminder({ recordingId: id, title: ai.ai?.followUp.slice(0, 200) ?? '', phrase: ai.ai?.followUp, referenceTime: rec.startedAt })} />
+                    </>
+                  ) : null}
+                  {!ai.summaryText && !ai.ai ? <T v="body" color={p.sub}>No summary available yet.</T> : null}
                 </>
-              ) : null}
-              {ai.ai?.cleanedTranscript ? (
+              ) : transcriptView === 'Cleaned' && ai.ai?.cleanedTranscript ? (
                 <Card>
-                  <T v="label" color={p.sub}>AI-EDITED TRANSCRIPT</T>
+                  <T v="caption" color={p.sub}>AI-edited for readability</T>
                   <T v="body" selectable>{ai.ai.cleanedTranscript}</T>
                 </Card>
-              ) : null}
-              <T v="label" color={p.sub}>{speakers.length ? 'SPEAKER TRANSCRIPT' : 'FULL TRANSCRIPT'}</T>
-              {speakerProgress ? <View style={st.row}><ActivityIndicator color={p.primary} /><T v="caption" color={p.sub}>{speakerProgress}</T></View> : null}
-              {prefs.aiEnabled && canIdentify && rec.direction !== 'manual' && !speakers.length && !speakerProgress && !processing
-                ? <Button title={ai.speakerJobId ? 'Resume speaker analysis' : 'Identify speakers'} kind="secondary" onPress={identify} /> : null}
-              {speakers.length === 2 ? <Button title={ai.speakerNames ? 'Change speaker names' : 'Confirm speaker names'} kind="secondary" onPress={verifyNames} /> : null}
-              {ai.transcript && !speakers.length ? <Card><T v="body" selectable>{ai.transcript}</T></Card> : null}
-              {ai.segments?.length && !speakers.length ? <T v="label" color={p.sub}>PLAY FROM A TIMESTAMP</T> : null}
-              {ai.segments?.map((segment, index) => (
-                <Pressable key={index} accessibilityRole="button"
-                  style={[st.transcriptSegment, { borderColor: p.line, backgroundColor: segment.speaker === speakers[0] && speakers.length ? p.primarySoft : p.surface }]}
-                  accessibilityLabel={`Play transcript at ${duration(segment.startMs)}`}
-                  onPress={() => CR.play(id, Math.min(segment.startMs, rec.durationMs), speed).catch(() => {})}>
-                  <View style={st.row}>
-                    <Play size={14} color={p.primary} />
-                    <T v="label" color={p.primary}>{duration(segment.startMs)}{segment.speaker ? ` · ${ai.speakerNames?.[segment.speaker] ?? segment.speaker}` : ''}</T>
+              ) : (
+                <>
+                  <View style={st.transcriptToolbar}>
+                    <View style={st.reviewWaveform}>
+                      <Input accessibilityLabel="Search this transcript" placeholder="Search transcript"
+                        value={transcriptQuery} onChangeText={setTranscriptQuery} />
+                    </View>
+                    <IconButton Icon={Share2} label="Share full transcript" onPress={shareTranscript} size={22} />
                   </View>
-                  <T v={speakers.length ? 'body' : 'caption'} color={speakers.length ? p.text : p.sub}>{segment.text}</T>
-                </Pressable>
-              ))}
+                  {ai.transcriptEngine ? <T v="caption" color={p.sub}>{ai.transcriptEngine}</T> : null}
+                  {speakerProgress ? <View style={st.row}><ActivityIndicator color={p.primary} /><T v="caption" color={p.sub}>{speakerProgress}</T></View> : null}
+                  {prefs.aiEnabled && canIdentify && rec.direction !== 'manual' && !speakers.length && !speakerProgress && !processing
+                    ? <Button title={ai.speakerJobId ? 'Resume speaker analysis' : 'Identify speakers'} kind="secondary" onPress={identify} /> : null}
+                  {speakers.length === 2 ? <Button title={ai.speakerNames ? 'Change speaker names' : 'Confirm speaker names'} kind="secondary" onPress={verifyNames} /> : null}
+                  {segments.length ? lines.map(({ segment, index }) => {
+                    const active = index === activeIndex;
+                    const name = speakerName(segment.speaker);
+                    return (
+                      <View key={index} style={[st.transcriptSegment, {
+                        borderColor: active ? p.primary : p.line,
+                        backgroundColor: active ? p.primarySoft : p.surface,
+                      }]}>
+                        <View style={st.row}>
+                          {name ? <T v="label" color={p.text}>{name}</T> : null}
+                          <Pressable accessibilityRole="button" accessibilityLabel={`Play from ${duration(segment.startMs)}`}
+                            style={st.timeButton}
+                            onPress={() => CR.play(id, Math.min(segment.startMs, rec.durationMs), speed)
+                              .catch(() => Alert.alert('Cannot play recording'))}>
+                            <Play size={14} color={p.primary} />
+                            <T v="label" color={p.primary}>{duration(segment.startMs)}</T>
+                          </Pressable>
+                        </View>
+                        <T v="body" selectable>{segment.text}</T>
+                      </View>
+                    );
+                  }) : paragraphs.length ? (
+                    <Card><T v="body" selectable>{paragraphs.join('\n\n')}</T></Card>
+                  ) : null}
+                  {query && (segments.length ? !lines.length : !paragraphs.length)
+                    ? <T v="body" color={p.sub}>No matching transcript text.</T> : null}
+                </>
+              )}
             </>
           ) : null}
         </View>
@@ -391,6 +466,12 @@ const st = StyleSheet.create({
   speed: { width: 48, height: 32, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   action: { alignItems: 'center', gap: 6, minWidth: 60, paddingVertical: 4 },
   actionIcon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  reviewPlayer: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  reviewWaveform: { flex: 1, minWidth: 0 },
+  reviewTabs: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  reviewTab: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: space.sm, borderRadius: 12 },
+  transcriptToolbar: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  timeButton: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.xs, minHeight: 44 },
   transcriptBody: { gap: space.md, paddingBottom: space.lg },
   transcriptSegment: { gap: space.xs, padding: space.md, borderWidth: StyleSheet.hairlineWidth, borderRadius: 16 },
 });
