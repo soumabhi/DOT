@@ -1,12 +1,7 @@
 package com.realestatecallai.audio
 
-import android.annotation.SuppressLint
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.media.AudioAttributes
-import android.os.Build
-import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.facebook.react.bridge.Arguments
@@ -15,7 +10,6 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import java.io.File
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -264,72 +258,6 @@ class DeviceModule(private val ctx: ReactApplicationContext) : ReactContextBaseJ
         h.put("data".toByteArray()); h.putInt(dataLen.toInt())
         return h.array()
     }
-
-    // ------------------------------------------------- Identity & tamper
-
-    @SuppressLint("HardwareIds")
-    @ReactMethod
-    fun getDeviceInfo(promise: Promise) {
-        val m = Arguments.createMap()
-        val androidId = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: ""
-        m.putString("androidId", androidId)
-        m.putString("manufacturer", Build.MANUFACTURER)
-        m.putString("model", Build.MODEL)
-        m.putString("device", Build.DEVICE)
-        m.putInt("sdk", Build.VERSION.SDK_INT)
-        m.putString("packageName", ctx.packageName)
-        m.putString("signatureSha256", signatureSha256())
-        m.putString("installer", installerPackage())
-        m.putBoolean("debuggable", (ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0)
-        m.putBoolean("emulator", looksLikeEmulator())
-        m.putBoolean("rooted", looksRooted())
-        m.putString("fingerprint", sha256("$androidId|${Build.MANUFACTURER}|${Build.MODEL}|${Build.DEVICE}|${ctx.packageName}"))
-        promise.resolve(m)
-    }
-
-    private fun signatureSha256(): String {
-        return try {
-            val pm = ctx.packageManager
-            val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                info.signingInfo?.apkContentsSigners ?: emptyArray()
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES).signatures ?: emptyArray()
-            }
-            sigs.firstOrNull()?.let { sha256Bytes(it.toByteArray()) } ?: ""
-        } catch (e: Exception) {
-            ""
-        }
-    }
-
-    private fun installerPackage(): String = try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName ?: ""
-        } else {
-            @Suppress("DEPRECATION")
-            ctx.packageManager.getInstallerPackageName(ctx.packageName) ?: ""
-        }
-    } catch (e: Exception) { "" }
-
-    private fun looksLikeEmulator(): Boolean =
-        Build.FINGERPRINT.startsWith("generic") || Build.FINGERPRINT.contains("emulator") ||
-            Build.MODEL.contains("Emulator") || Build.MODEL.contains("Android SDK built for") ||
-            Build.HARDWARE.contains("goldfish") || Build.HARDWARE.contains("ranchu") ||
-            Build.PRODUCT.contains("sdk_gphone")
-
-    private fun looksRooted(): Boolean {
-        val paths = listOf(
-            "/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su",
-            "/system/app/Superuser.apk", "/data/adb/magisk", "/system/bin/magisk"
-        )
-        return paths.any { File(it).exists() } || (Build.TAGS?.contains("test-keys") == true)
-    }
-
-    private fun sha256(s: String) = sha256Bytes(s.toByteArray())
-
-    private fun sha256Bytes(b: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
     override fun invalidate() {
         tts?.shutdown()

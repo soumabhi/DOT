@@ -1,20 +1,5 @@
 import { NativeModules } from 'react-native';
 
-export type DeviceInfo = {
-  androidId: string;
-  manufacturer: string;
-  model: string;
-  device: string;
-  sdk: number;
-  packageName: string;
-  signatureSha256: string;
-  installer: string;
-  debuggable: boolean;
-  emulator: boolean;
-  rooted: boolean;
-  fingerprint: string;
-};
-
 type DeviceNative = {
   getTtsLanguages(): Promise<string[]>;
   speak(text: string, languageTag: string): Promise<string | null>;
@@ -25,7 +10,6 @@ type DeviceNative = {
   stopAudio(): Promise<boolean>;
   getAudioDurationMs(path: string): Promise<number>;
   splitWav(path: string, chunkSeconds: number): Promise<string[]>;
-  getDeviceInfo(): Promise<DeviceInfo>;
 };
 
 const native = NativeModules.DeviceModule as DeviceNative | undefined;
@@ -48,5 +32,4 @@ export const Device = {
   durationMs: (path: string) => requireNative().getAudioDurationMs(path),
   splitWav: (path: string, chunkSeconds: number) =>
     requireNative().splitWav(path, chunkSeconds),
-  info: () => requireNative().getDeviceInfo(),
 };

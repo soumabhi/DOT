@@ -55,7 +55,6 @@ export type Settings = {
   consentLanguage: 'en-IN' | 'hi-IN' | 'or-IN';
   speakConsent: boolean;
   preferShizuku: boolean;
-  licenseKey: string;
   onboarded: boolean;
 };
 
@@ -77,7 +76,6 @@ export const DEFAULT_SETTINGS: Settings = {
   consentLanguage: 'hi-IN',
   speakConsent: true,
   preferShizuku: true,
-  licenseKey: '',
   onboarded: false,
 };
 

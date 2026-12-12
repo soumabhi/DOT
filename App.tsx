@@ -19,14 +19,12 @@ import ToolsScreen from './src/screens/ToolsScreen';
 import RecorderSettingsScreen from './src/screens/RecorderSettingsScreen';
 import ModelsScreen from './src/screens/ModelsScreen';
 import AskScreen from './src/screens/AskScreen';
-import LockScreen from './src/screens/LockScreen';
 import WelcomeScreen from './src/screens/WelcomeScreen';
 import RecorderCharacter from './src/ui/RecorderCharacter';
 import RemindersScreen from './src/screens/RemindersScreen';
 import { Reminders, type ReminderDraft } from './src/native/Reminders';
 import { requestRecorderPermissions } from './src/native/recorderPermissions';
 import { CR, onEvent, type Live, type PendingPrompt, type Recording, type Status } from './src/native/CallRecorder';
-import { checkLicense, type LicenseState } from './src/services/license';
 import { getCall, getSettings, listCalls } from './src/services/storage';
 import { processCall } from './src/services/pipeline';
 import { canUseSpeech } from './src/services/voiceInput';
@@ -46,7 +44,6 @@ function Main() {
   const [tab, setTab] = useState<Tab>('recordings');
   const previousTab = useRef<Exclude<Tab, 'chat'>>('recordings');
   const [overlay, setOverlay] = useState<Overlay>(null);
-  const [license, setLicense] = useState<LicenseState | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [activePrompt, setActivePrompt] = useState<PendingPrompt | null>(null);
   const [promptRecs, setPromptRecs] = useState<Recording[]>([]);
@@ -66,11 +63,10 @@ function Main() {
   }, [prefs.aiEnabled, overlay?.kind]);
 
   useEffect(() => {
-    if (!launchReady || !license || license.status === 'LOCKED' || license.status === 'UNACTIVATED' ||
-        prefs.promptedForRecorderPermissions) return;
+    if (!launchReady || prefs.promptedForRecorderPermissions) return;
     set({ promptedForRecorderPermissions: true });
     requestRecorderPermissions().catch(() => {}).finally(refreshStatus);
-  }, [launchReady, license, prefs.promptedForRecorderPermissions, refreshStatus, set]);
+  }, [launchReady, prefs.promptedForRecorderPermissions, refreshStatus, set]);
 
   const triggerTranscribe = useCallback(async (rec: Recording) => {
     try {
@@ -138,9 +134,6 @@ function Main() {
   }, [prefs.aiEnabled]);
 
   useEffect(() => {
-    checkLicense()
-      .catch((e): LicenseState => ({ status: 'LOCKED', message: e.message }))
-      .then(setLicense);
     refreshStatus();
     checkPrompts();
     const openFromNotification = async () => {
@@ -176,7 +169,6 @@ function Main() {
         refreshStatus();
         checkPrompts();
         openFromNotification().catch(() => {});
-        checkLicense().then(l => l && setLicense(l)).catch(() => {});
       }
     });
     const t = setInterval(refreshStatus, 5000);
@@ -197,7 +189,7 @@ function Main() {
 
   useEffect(() => {
     const h = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (showWelcome && launchReady && license && license.status !== 'LOCKED' && license.status !== 'UNACTIVATED') {
+      if (showWelcome && launchReady) {
         setShowWelcome(false);
         return true;
       }
@@ -213,19 +205,15 @@ function Main() {
       return false;
     });
     return () => h.remove();
-  }, [launchReady, license, overlay, showWelcome, tab]);
+  }, [launchReady, overlay, showWelcome, tab]);
 
-  if (!license || !launchReady) {
+  if (!launchReady) {
     return (
       <View style={[styles.fill, styles.center, { backgroundColor: p.bg }]}>
         <ActivityIndicator color={p.primary} />
       </View>
     );
   }
-  if (license.status === 'LOCKED' || license.status === 'UNACTIVATED') {
-    return <LockScreen state={license} onUnlocked={setLicense} />;
-  }
-
   if (showWelcome) return <WelcomeScreen onContinue={() => setShowWelcome(false)} />;
 
   const tabs = [
@@ -301,13 +289,6 @@ function Main() {
 
   return (
     <View style={[styles.fill, { backgroundColor: p.bg }]}>
-      {license.status === 'WARNING' ? (
-        <View style={{ backgroundColor: p.warnSoft, padding: 10 }}>
-          <T v="label" color={p.warn} style={{ textAlign: 'center' }}>
-            {license.message ?? 'Please contact your provider.'}
-          </T>
-        </View>
-      ) : null}
       <View style={styles.fill}>{screen}</View>
 
       {!overlay ? (
