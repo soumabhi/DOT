@@ -1,10 +1,9 @@
 import { initLlama, type LlamaContext } from 'llama.rn';
 import { modelPath } from './models';
 import { chatWithSarvam } from './stt';
-import { chatWithGoogle } from './googleAi';
 import type { CallRecord, Settings, TranscriptSegment } from './storage';
 import { answerQuestion } from './rag';
-import { answerProvider, splitProviders } from './providerRoles';
+import { answerProvider } from './providerRoles';
 
 const STOP = ['<|im_end|>', '<|endoftext|>', '</s>', '<|eot_id|>'];
 
@@ -61,6 +60,9 @@ export type LlmSummary = {
   keyPoints: string[];
   summary: string;
   cleanedTranscript?: string;
+  decisions?: string[];
+  actionItems?: string[];
+  openQuestions?: string[];
 };
 
 const SUMMARY_SCHEMA = {
@@ -95,7 +97,7 @@ function summaryMessages(transcript: string, maxChars: number) {
         'Transcript:\n"""\n' + clip(transcript, maxChars) + '\n"""\n\n' +
         'Return only JSON with: title (5-8 words), customerName, budget (with currency/lakh/crore), ' +
         'propertyType (e.g. 2BHK flat, plot), location, followUp (what was agreed next and when), ' +
-        'keyPoints (up to 6 specific facts or decisions), summary (2-3 sentences describing what happened).' +
+        'keyPoints (up to 6 facts discussed), decisions (array of explicitly agreed outcomes), actionItems (array with owner and deadline only if spoken), openQuestions (array of unresolved items), summary (2-3 sentences describing what happened).' +
         (transcript.length <= 2500 ? ' Include cleanedTranscript in the original languages. Edit grammar, spelling and punctuation lightly. Preserve every statement, its order, and all facts.' : ''),
     },
   ];
@@ -139,8 +141,14 @@ function parseSummary(raw: string, original?: string): LlmSummary {
   const cleanedTranscript = original && original.length <= 2500 && cleaned &&
     cleaned.length >= original.length * 0.7 && cleaned.length <= original.length * 1.5 &&
     numbers(cleaned) === numbers(original) ? cleaned : undefined;
+  const items = (value: unknown) => Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && !!item.trim()).slice(0, 8)
+    : [];
   return {
     cleanedTranscript,
+    decisions: items(o.decisions),
+    actionItems: items(o.actionItems),
+    openQuestions: items(o.openQuestions),
     title: str(o.title), customerName: str(o.customerName), budget: str(o.budget),
     propertyType: str(o.propertyType), location: str(o.location), followUp: str(o.followUp),
     keyPoints: Array.isArray(o.keyPoints) ? o.keyPoints.map(String) : [], summary: str(o.summary),
@@ -149,11 +157,7 @@ function parseSummary(raw: string, original?: string): LlmSummary {
 
 /** Summary with whichever engine is selected. */
 export async function summarizeCall(transcript: string, s: Settings): Promise<LlmSummary> {
-  if (answerProvider(s) === 'google') {
-    const raw = await chatWithGoogle(s.googleKey, summaryMessages(transcript, 60000), 4096);
-    return parseSummary(raw, transcript);
-  }
-  if (answerProvider(s) === 'sarvam') {
+  if (s.cloudSummary && s.sarvamKey.trim()) {
     const raw = await chatWithSarvam(s.sarvamKey, summaryMessages(transcript, 60000), 4096);
     return parseSummary(raw, transcript);
   }
@@ -167,7 +171,6 @@ export async function answerFrom(
   s: Settings,
   onToken?: (t: string) => void,
 ): Promise<string> {
-  if (answerProvider(s) === 'google') return chatWithGoogle(s.googleKey, answerMessages(question, excerpts, 60000, s.answerLanguage));
   if (answerProvider(s) === 'sarvam') return chatWithSarvam(s.sarvamKey, answerMessages(question, excerpts, 60000, s.answerLanguage));
   return answerWithLlm(question, excerpts, onToken);
 }
@@ -182,9 +185,7 @@ export async function answerGeneralQuestion(
     ...history.slice(-6).map(message => ({ role: message.role, content: message.text.slice(0, 900) })),
     { role: 'user', content: question },
   ];
-  return answerProvider(settings) === 'google'
-    ? chatWithGoogle(settings.googleKey, messages, 1024)
-    : chatWithSarvam(settings.sarvamKey, messages, 1024);
+  return chatWithSarvam(settings.sarvamKey, messages, 1024);
 }
 
 export async function answerThisCall(
@@ -217,10 +218,7 @@ export async function answerThisCall(
     { role: 'user', content: JSON.stringify({ earlierQuestions: previousQuestions.slice(-3), question,
       transcript: evidence.map((line, index) => ({ id: index + 1, speaker: line.speaker, text: line.text })) }) },
   ];
-  const google = !splitProviders(settings) && (settings.aiEngine === 'google' || settings.callAnswerEngine === 'google');
-  const raw = google
-    ? await chatWithGoogle(settings.googleKey, messages, 2048, signal, true)
-    : await chatWithSarvam(settings.sarvamKey, messages, 2048, signal);
+  const raw = await chatWithSarvam(settings.sarvamKey, messages, 2048, signal);
   const result: { answer?: unknown; sources?: unknown } = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
   if (typeof result.answer !== 'string' || !result.answer.trim() || !Array.isArray(result.sources)) {
     throw new Error('The provider did not return a usable answer.');

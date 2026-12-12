@@ -1,5 +1,5 @@
 import { Device } from '../native/Device';
-import { transcribeCall, releaseSpeechModels } from './transcribe';
+import { transcribeCall } from './transcribe';
 import { answerFrom, releaseLlm, summarizeCall } from './llm';
 import { isSearchReady, releaseSearch, selfTestSearch } from './vectorIndex';
 import { getSettings } from './storage';
@@ -57,7 +57,6 @@ export async function runSelfTest(lang: TestLang, onStep: (s: TestStep[]) => voi
       if (!r.text.trim()) throw new Error('No words were recognised.');
       return r.text;
     });
-    await releaseSpeechModels();
     const transcript = lang === 'en-IN' ? text ?? sample.text : sample.text;
     await run('Summary', async () => {
       const s = await summarizeCall(transcript, settings);
@@ -69,7 +68,6 @@ export async function runSelfTest(lang: TestLang, onStep: (s: TestStep[]) => voi
       await run('Search by meaning', () => selfTestSearch(sample.question));
     }
   } finally {
-    await releaseSpeechModels();
     await releaseLlm();
     await releaseSearch();
   }

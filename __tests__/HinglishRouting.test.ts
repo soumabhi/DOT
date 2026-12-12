@@ -2,7 +2,6 @@
 import type { Recording } from '../src/native/CallRecorder';
 import type { Settings } from '../src/services/storage';
 
-jest.mock('../src/services/googleAi', () => ({ chatWithGoogle: jest.fn() }));
 jest.mock('../src/services/stt', () => ({ chatWithSarvam: jest.fn() }));
 jest.mock('../src/services/udgamTools', () => ({ proposeWithUdgam: jest.fn() }));
 

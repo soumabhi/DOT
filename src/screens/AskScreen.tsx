@@ -10,7 +10,7 @@ import { speakAsDot, stopDotVoice } from '../services/dotVoice';
 import { getCall, getSettings, listCalls } from '../services/storage';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { Device } from '../native/Device';
-import { canUseSpeech, speechProvider, transcribeQuestion } from '../services/voiceInput';
+import { canUseSpeech, transcribeQuestion } from '../services/voiceInput';
 import { answerFrom, answerGeneralQuestion, answerThisCall } from '../services/llm';
 import { Header, Input, ScrollFade, T, useScrollFade } from '../ui/components';
 import { duration } from '../ui/format';
@@ -128,7 +128,7 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
 
     try {
       const [settings, recordings] = await Promise.all([getSettings(), CR.list()]);
-      const hasCloud = cloudEnabled && settings.sttMode !== 'device' && !!speechProvider(settings);
+      const hasCloud = cloudEnabled && answerProvider(settings) === 'sarvam';
       const tool = await routeDotTool(q, selectedCall ? [selectedCall] : recordings, settings, hasCloud, signal);
       if (signal?.aborted) return;
       if (tool.name === 'daily_recap') {
@@ -288,9 +288,9 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
 
       if (signal?.aborted) return;
 
-      let fallbackNote = 'Enable AI tools and connect Gemini or Sarvam in Settings to get generated answers.';
+      let fallbackNote = 'Enable AI tools and connect Sarvam in Settings to get generated answers.';
       if (hasCloud) {
-        setStatusText(answerProvider(settings) === 'google' ? 'Asking Google AI…' : 'Asking Sarvam…');
+        setStatusText('Asking Sarvam...');
         try {
           const reply = await answerFrom(
             q,
@@ -413,7 +413,7 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
       ]);
       return;
     }
-    Alert.alert('Start Live talk?', 'DOT sends each spoken question to your selected provider when you pause. With Sarvam connected, Sarvam generates the spoken reply.', [
+    Alert.alert('Start Live talk?', 'DOT transcribes voice on this phone. If cloud answers are enabled, Sarvam can receive the text for its answer.', [
       { text: 'Cancel', style: 'cancel' }, { text: 'Start', onPress: () => { void startMic(true); } },
     ]);
   };

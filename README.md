@@ -29,7 +29,7 @@ Screenshots captured directly from DOT on a Realme phone and presented in Androi
 ## What you can do
 
 - **Record and revisit.** Save voice notes and supported phone calls. Play recordings back from the library and add notes.
-- **Turn speech into text.** Use DOT’s on-device Shruti paths for Hindi and Odia, or configure Sarvam or Google Gemini for cloud transcription.
+- **Turn speech into text.** DOT routes Hindi-English and Odia-English audio to on-device Shruti models. Enable Sarvam for mixed-language fallback or Hinglish meeting notes.
 - **Work from the conversation.** Review transcripts and summaries, search past calls, and ask DOT about a recording by typing or speaking.
 
 Call recording depends on the Android device and recorder helper setup. Voice notes use the microphone directly.

@@ -157,6 +157,8 @@ export async function getSettings(): Promise<Settings> {
   const raw = await AsyncStorage.getItem(SETTINGS_KEY);
   const saved: Partial<Settings> = raw ? JSON.parse(raw) : {};
   const settings = { ...DEFAULT_SETTINGS, ...saved };
+  if (settings.aiEngine === 'google') settings.aiEngine = settings.sarvamKey.trim() ? 'sarvam' : 'none';
+  if (settings.sttMode === 'cloud') settings.sttMode = 'device';
   if (saved.answerLanguageVersion !== 1) {
     settings.answerLanguageVersion = 1;
     settings.answerLanguage = DEFAULT_SETTINGS.answerLanguage;

@@ -1,14 +1,12 @@
 import { getCall, getSettings, saveCall, type CallRecord } from './storage';
 import { summarize } from './summarize';
-import { releaseSpeechModels, transcribeCall } from './transcribe';
+import { transcribeCall } from './transcribe';
 import { isLlmReady, releaseLlm, summarizeCall } from './llm';
 import { indexCall, isSearchReady, releaseSearch } from './vectorIndex';
 import { CR, type Recording } from '../native/CallRecorder';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { analyzeSpeakers } from './sarvamSpeakers';
 import { answerProvider } from './providerRoles';
-import { speechProvider } from './voiceInput';
-import { transcribeWithGoogle } from './googleAi';
 
 type Listener = (call: CallRecord) => void;
 const listeners = new Set<Listener>();
@@ -29,25 +27,35 @@ async function update(call: CallRecord, patch: Partial<CallRecord>): Promise<Cal
 let queue: Promise<unknown> = Promise.resolve();
 const pending = new Map<string, Promise<void>>();
 
+export async function refreshCallNotes(callId: string): Promise<void> {
+  const [call, settings] = await Promise.all([getCall(callId), getSettings()]);
+  const transcript = call?.transcript?.trim();
+  if (!call || !transcript) throw new Error('Open a saved transcript first.');
+  if (!settings.cloudSummary || !settings.sarvamKey.trim()) {
+    throw new Error('Enable Sarvam Hinglish in Call Config to generate meeting notes.');
+  }
+  const ai = await summarizeCall(transcript, settings);
+  const current = await getCall(callId);
+  if (!current || current.transcript?.trim() !== transcript) throw new Error('The transcript changed while generating notes.');
+  await update(current, { ai, summary: summarize(transcript), summaryText: ai.summary, summaryEngine: 'Sarvam 105B' });
+}
+
 export function identifyCallSpeakers(callId: string, onProgress: (message: string) => void): Promise<void> {
   const existing = pending.get(callId);
   if (existing) return existing;
   const job = queue.then(async () => {
     const [call, settings] = await Promise.all([getCall(callId), getSettings()]);
     if (!call?.transcript?.trim()) throw new Error('Create a transcript before identifying speakers.');
-    const google = speechProvider(settings) === 'google';
-    if (!google && !settings.sarvamKey.trim()) throw new Error('Connect Google or Sarvam in Settings to identify speakers.');
+    if (!settings.sarvamKey.trim()) throw new Error('Connect Sarvam in Call Config to identify speakers.');
     const wav = await RNFS.exists(call.audioPath) ? call.audioPath : await CR.toWav16k(callId);
-    if (google) onProgress('Separating speakers with Gemini…');
-    const segments = google ? (await transcribeWithGoogle(settings.googleKey, wav)).segments
-      : await analyzeSpeakers(settings.sarvamKey.trim(), wav, call.speakerJobId,
-        async speakerJobId => { await update(call, { speakerJobId }); }, onProgress);
+    const segments = await analyzeSpeakers(settings.sarvamKey.trim(), wav, call.speakerJobId,
+      async speakerJobId => { await update(call, { speakerJobId }); }, onProgress);
     if (!segments.some(segment => segment.speaker)) throw new Error('The provider returned no speaker labels. Your existing transcript is still available.');
     const current = await getCall(callId);
     if (!current) return;
     await update(current, { segments, speakerJobId: undefined, speakerNames: undefined,
       transcript: segments.map(turn => turn.text).join('\n'),
-      transcriptEngine: google ? 'Gemini 3.5 Transcribe' : 'Sarvam Saaras v4 (speaker labels)', indexed: false });
+      transcriptEngine: 'Sarvam Saaras v4 (speaker labels)', indexed: false });
   }).finally(() => pending.delete(callId));
   pending.set(callId, job);
   queue = job.catch(() => {});
@@ -114,8 +122,6 @@ async function runPipeline(callId: string): Promise<void> {
       });
     }
     const text = call.transcript ?? '';
-    // Free the speech model before loading the LLM (Realme 8i has limited RAM).
-    await releaseSpeechModels();
 
     if (!text.trim()) {
       await update(call, {
@@ -128,7 +134,7 @@ async function runPipeline(callId: string): Promise<void> {
     }
 
     // 2. AI summary
-    const isCloud = settings.cloudSummary && (settings.aiEngine === 'sarvam' || settings.aiEngine === 'google');
+    const isCloud = settings.cloudSummary && !!settings.sarvamKey.trim();
     if (isCloud || (settings.aiEngine === 'local' && (await isLlmReady()))) {
       await update(call, { progress: 'Writing summary…' });
       try {
@@ -137,12 +143,7 @@ async function runPipeline(callId: string): Promise<void> {
           ai,
           title: ai.title && ai.title !== 'unknown' ? ai.title : call.title,
           summaryText: ai.summary,
-          summaryEngine:
-            answerProvider(settings) === 'google'
-              ? 'Google Gemini (cloud)'
-              : answerProvider(settings) === 'sarvam'
-              ? 'Sarvam (cloud)'
-              : 'On-phone AI',
+          summaryEngine: isCloud ? 'Sarvam 105B' : 'On-phone AI',
         });
       } catch (e: any) {
         await update(call, { summaryEngine: `rules (LLM failed: ${e.message})` });
@@ -166,7 +167,6 @@ async function runPipeline(callId: string): Promise<void> {
 
     await update(call, { status: 'done', progress: undefined });
   } catch (e: any) {
-    await releaseSpeechModels();
     await update(call, { status: 'error', progress: undefined, error: e.message ?? String(e) });
   }
 }

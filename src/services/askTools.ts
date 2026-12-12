@@ -1,7 +1,6 @@
 import { NativeModules } from 'react-native';
 import type { Recording } from '../native/CallRecorder';
 import type { Settings } from './storage';
-import { chatWithGoogle } from './googleAi';
 import { chatWithSarvam } from './stt';
 import { reminderFields } from './reminderFields';
 import { answerProvider } from './providerRoles';
@@ -164,14 +163,12 @@ export async function routeDotTool(q: string, recordings: Recording[], settings:
         ? { ...plan, args: { ...plan.args, date: fields.date || namedDate(q, now), time: fields.time } } : plan;
     } catch { /* Continue with cloud or local matching. */ }
   }
-  if (useCloud && !signal?.aborted) {
+  if (useCloud && answerProvider(settings) === 'sarvam' && !signal?.aborted) {
     try {
       const messages = [{ role: 'system', content: instructions +
         ' Return a single JSON object with name and args. Use name chat with empty args for general knowledge. Request only an available tool. ' + JSON.stringify(tools) },
       { role: 'user', content: q }];
-      const raw = answerProvider(settings) === 'google'
-        ? await chatWithGoogle(settings.googleKey, messages, 1000, signal, true)
-        : await chatWithSarvam(settings.sarvamKey, messages, 1500, signal);
+      const raw = await chatWithSarvam(settings.sarvamKey, messages, 1500, signal);
       const plan = parseTool(JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)));
       if (plan && plan.name !== 'chat' && (!expected || plan.name === expected)) return plan.name === 'draft_reminder'
         ? { ...plan, args: { ...plan.args, date: fields.date || namedDate(q, now), time: fields.time } } : plan;

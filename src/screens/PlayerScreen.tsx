@@ -27,14 +27,14 @@ import { bytes, duration, fullDate, MODE_LABEL } from '../ui/format';
 import { space, useTheme } from '../ui/theme';
 import { useUi } from '../ui/prefs';
 import { getCall, getSettings, type CallRecord } from '../services/storage';
-import { transcribeCall } from '../services/transcribe';
+import { transcribeCall, transcribeSarvamCall } from '../services/transcribe';
 import { dealEvidence } from '../services/summarize';
 import { canUseSpeech, speechProvider } from '../services/voiceInput';
-import { identifyCallSpeakers, nameCallSpeakers, onCallUpdated, processCall } from '../services/pipeline';
+import { identifyCallSpeakers, nameCallSpeakers, onCallUpdated, processCall, refreshCallNotes } from '../services/pipeline';
 
 import { exportTranscript, type TranscriptFormat } from '../services/transcriptExport';
 
-type ComparisonEngine = 'Shruti Hindi' | 'Sarvam' | 'Gemini';
+type ComparisonEngine = 'Shruti Hindi' | 'Shruti Odia' | 'Sarvam';
 
 const SPEEDS = [1, 1.25, 1.5, 2];
 
@@ -68,10 +68,12 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
   const [ai, setAi] = useState<CallRecord | undefined>();
   const [canTranscribe, setCanTranscribe] = useState(false);
   const [canIdentify, setCanIdentify] = useState(false);
-  const [speakerProviderName, setSpeakerProviderName] = useState('Sarvam Batch');
+  const [notesBusy, setNotesBusy] = useState(false);
+  const [cloudNotes, setCloudNotes] = useState(false);
+  const [mixedFallback, setMixedFallback] = useState(false);
   const [speakerProgress, setSpeakerProgress] = useState('');
   const [startingTranscript, setStartingTranscript] = useState(false);
-  const [transcriptView, setTranscriptView] = useState<'Transcript' | 'Summary' | 'Cleaned' | 'Compare'>('Transcript');
+  const [transcriptView, setTranscriptView] = useState<'Transcript' | 'Summary' | 'Cleaned' | 'Compare'>('Summary');
   const [comparison, setComparison] = useState<Partial<Record<ComparisonEngine, string>>>({});
   const [comparisonBusy, setComparisonBusy] = useState<ComparisonEngine | null>(null);
   const [comparisonProgress, setComparisonProgress] = useState('');
@@ -87,7 +89,7 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
   const positionMs = mine ? (player.state === 'ended' ? durationMs : player.positionMs) : 0;
 
   useEffect(() => {
-    setTranscriptView('Transcript');
+    setTranscriptView('Summary');
     setTranscriptQuery('');
     setComparison({});
     setComparisonBusy(null);
@@ -104,9 +106,9 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
     getCall(id).then(setAi).catch(() => {});
     getSettings().then(settings => {
       setCanTranscribe(canUseSpeech(settings));
-      const google = speechProvider(settings) === 'google';
-      setCanIdentify(google || !!settings.sarvamKey.trim());
-      setSpeakerProviderName(google ? 'Gemini 3.5 Transcribe' : 'Sarvam Batch');
+      setCloudNotes(settings.cloudSummary && !!settings.sarvamKey.trim());
+      setCanIdentify(!!settings.sarvamKey.trim());
+      setMixedFallback(!!speechProvider(settings));
     }).catch(() => {});
     const off1 = onEvent('recordingsChanged', load);
     const off2 = onCallUpdated(c => c.id === id && setAi(c));
@@ -189,7 +191,7 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
   const processing = startingTranscript || ai?.status === 'processing';
   const canStart = prefs.aiEnabled && canTranscribe;
   const speakers = [...new Set(ai?.segments?.flatMap(turn => turn.speaker ? [turn.speaker] : []) ?? [])];
-  const identify = () => Alert.alert('Identify speakers?', `DOT will send this recording to ${speakerProviderName} for speaker analysis. Review the labels before assigning names.`, [
+  const identify = () => Alert.alert('Identify speakers?', `DOT will send this recording to Sarvam Saaras v4 for speaker analysis. Review the labels before assigning names.`, [
     { text: 'Cancel', style: 'cancel' },
     { text: 'Identify', onPress: async () => {
       setSpeakerProgress('Preparing audio…');
@@ -234,15 +236,11 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
       try {
         const settings = await getSettings();
         if (engine === 'Sarvam' && !settings.sarvamKey.trim()) throw new Error('Add a Sarvam key in Call Config.');
-        if (engine === 'Gemini' && !settings.googleKey.trim()) throw new Error('Add a Gemini key in Call Config.');
         const audio = await CR.toWav16k(id);
-        const result = await transcribeCall(audio, {
-          ...settings,
-          sttMode: engine === 'Shruti Hindi' ? 'device' : 'cloud',
-          aiEngine: engine === 'Gemini' ? 'google' : engine === 'Sarvam' ? 'sarvam' : 'local',
-          speechLanguage: 'hi',
-          ...(engine === 'Sarvam' ? { googleKey: '' } : {}),
-        }, setComparisonProgress);
+        const result = engine === 'Sarvam'
+          ? await transcribeSarvamCall(audio, settings.sarvamKey, setComparisonProgress)
+          : await transcribeCall(audio, { ...settings, sttMode: 'device',
+            speechLanguage: engine === 'Shruti Odia' ? 'or' : 'hi' }, setComparisonProgress);
         setComparison(previous => ({ ...previous, [engine]: result.text || 'No speech recognized.' }));
       } catch (error) {
         Alert.alert('Comparison failed', error instanceof Error ? error.message : 'Could not transcribe this recording.');
@@ -273,11 +271,12 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
       }
     };
     const views = ai?.ai?.cleanedTranscript
-      ? (['Transcript', 'Summary', 'Cleaned', 'Compare'] as const)
-      : (['Transcript', 'Summary', 'Compare'] as const);
+      ? (['Summary', 'Transcript', 'Cleaned', 'Compare'] as const)
+      : (['Summary', 'Transcript', 'Compare'] as const);
     return (
-      <Screen scrollTitle="Transcript">
-        <Header title="Transcript" subtitle={rec.displayName} onBack={() => onTranscriptChange(false)} BackIcon={ArrowLeft} />
+      <View style={st.reviewScreen}>
+      <Screen scrollTitle="Call review" bottomInset={space.md}>
+        <Header title="Call review" subtitle={rec.displayName} onBack={() => onTranscriptChange(false)} BackIcon={ArrowLeft} />
         <T v="caption" color={p.sub}>{fullDate(rec.startedAt)} · {duration(rec.durationMs)}</T>
         <View style={st.transcriptBody}>
           {processing ? (
@@ -300,17 +299,6 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
           ) : null}
           {ai && hasTranscript ? (
             <>
-              <Card>
-                <View style={st.reviewPlayer}>
-                  <IconButton Icon={playing ? Pause : Play} label={playing ? 'Pause recording' : 'Play recording'}
-                    onPress={togglePlay} size={24} />
-                  <View style={st.reviewWaveform}>
-                    <Waveform peaks={peaks} progress={durationMs ? positionMs / durationMs : 0}
-                      onSeek={fraction => seek(fraction * durationMs)} />
-                    <T v="caption" color={p.sub}>{duration(positionMs)} / {duration(durationMs)}</T>
-                  </View>
-                </View>
-              </Card>
               <View style={st.reviewTabs}>
                 {views.map(view => (
                   <Pressable key={view} accessibilityRole="tab"
@@ -324,6 +312,18 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
               <Button title="Ask this call" Icon={Sparkles} kind="secondary" onPress={() => onAskCall(rec)} />
               {transcriptView === 'Summary' ? (
                 <>
+                  {cloudNotes ? (
+                    <Button title={notesBusy ? 'Writing meeting notes...' : 'Generate meeting notes'}
+                      Icon={Sparkles} kind="secondary" disabled={notesBusy || processing}
+                      onPress={() => Alert.alert('Generate notes with Sarvam?', 'DOT will send the transcript text for this recap.', [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Generate', onPress: () => {
+                          setNotesBusy(true);
+                          void refreshCallNotes(id).catch(error => Alert.alert('Could not generate notes', error.message))
+                            .finally(() => setNotesBusy(false));
+                        } },
+                      ])} />
+                  ) : null}
                   {ai.summaryEngine === 'On-phone AI' ? (
                     <T v="caption" color={p.warn}>The on-phone summary can be wrong or made up. Check it against the recording.</T>
                   ) : null}
@@ -348,22 +348,39 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                         onPress={() => onReminder({ recordingId: id, title: ai.ai?.followUp.slice(0, 200) ?? '', phrase: ai.ai?.followUp, referenceTime: rec.startedAt })} />
                     </>
                   ) : null}
+                  {([
+                    ['Decisions', ai.ai?.decisions],
+                    ['Action items', ai.ai?.actionItems],
+                    ['Open questions', ai.ai?.openQuestions],
+                  ] as const).map(([heading, items]) => items?.length ? (
+                    <Card key={heading}>
+                      <T v="label" color={p.sub}>{heading}</T>
+                      {items.map((item, index) => <T key={index} v="body">{index + 1}. {item}</T>)}
+                    </Card>
+                  ) : null)}
                   {!!evidence.length && (
                     <Card>
                       <T v="label" color={p.sub}>Amounts, deal terms and meetings in the transcript</T>
                       {evidence.map((line, index) => <T key={index} v="body" selectable>{line}</T>)}
                     </Card>
                   )}
-                  {!ai.summaryText && !ai.ai ? <T v="body" color={p.sub}>No summary available yet.</T> : null}
+                  {!ai.ai?.keyPoints?.length && !!ai.summary?.highlights.length ? (
+                    <Card>
+                      <T v="label" color={p.sub}>Highlights from the transcript</T>
+                      {ai.summary.highlights.map((line, index) => <T v="body" key={index} selectable>{line}</T>)}
+                    </Card>
+                  ) : null}
+                  {!ai.summaryText && !ai.ai && !evidence.length && !ai.summary?.highlights.length
+                    ? <T v="body" color={p.sub}>No meeting notes yet.</T> : null}
                 </>
               ) : transcriptView === 'Compare' ? (
                 <>
                   <T v="body" color={p.sub}>Run another transcription on this recording. Your saved transcript stays available.</T>
-                  {(['Shruti Hindi', 'Sarvam', 'Gemini'] as const).map(engine => (
+                  {(['Shruti Hindi', 'Shruti Odia', ...(mixedFallback ? ['Sarvam'] as const : [])] as const).map(engine => (
                     <Card key={engine}>
                       <Button title={`Try ${engine}`} kind="secondary" disabled={!!comparisonBusy || processing}
                         onPress={() => {
-                          if (engine === 'Shruti Hindi') void runComparison(engine);
+                          if (engine !== 'Sarvam') void runComparison(engine);
                           else Alert.alert(`Send recording to ${engine}?`, 'This sends the recording to the selected provider and may use API credits.', [
                             { text: 'Cancel', style: 'cancel' },
                             { text: 'Transcribe', onPress: () => { void runComparison(engine); } },
@@ -401,17 +418,16 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                         borderColor: active ? p.primary : p.line,
                         backgroundColor: active ? p.primarySoft : p.surface,
                       }]}>
-                        <View style={st.row}>
-                          {name ? <T v="label" color={p.text}>{name}</T> : null}
-                          <Pressable accessibilityRole="button" accessibilityLabel={`Play from ${duration(segment.startMs)}`}
-                            style={st.timeButton}
-                            onPress={() => CR.play(id, Math.min(segment.startMs, rec.durationMs), speed)
-                              .catch(() => Alert.alert('Cannot play recording'))}>
-                            <Play size={14} color={p.primary} />
-                            <T v="label" color={p.primary}>{duration(segment.startMs)}</T>
-                          </Pressable>
+                        <Pressable accessibilityRole="button" accessibilityLabel={`Play from ${duration(segment.startMs)}`}
+                          style={st.timeButton}
+                          onPress={() => CR.play(id, Math.min(segment.startMs, rec.durationMs), speed)
+                            .catch(() => Alert.alert('Cannot play recording'))}>
+                          <T v="caption" color={p.primary}>{duration(segment.startMs)}</T>
+                        </Pressable>
+                        <View style={st.reviewWaveform}>
+                          {name ? <T v="label" color={p.primary}>{name}</T> : null}
+                          <T v="body" selectable>{segment.text}</T>
                         </View>
-                        <T v="body" selectable>{segment.text}</T>
                       </View>
                     );
                   }) : paragraphs.length ? (
@@ -438,6 +454,22 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
           </View>
         </Sheet>
       </Screen>
+      {hasTranscript ? (
+        <View style={[st.reviewFooter, { backgroundColor: p.surface, borderColor: p.line }]}>
+          <View style={st.reviewPlayer}>
+            <IconButton Icon={RotateCcw} label="Back 10 seconds" onPress={() => seek(positionMs - 10000)} size={20} />
+            <IconButton Icon={playing ? Pause : Play} label={playing ? 'Pause recording' : 'Play recording'}
+              onPress={togglePlay} size={25} />
+            <IconButton Icon={RotateCw} label="Forward 10 seconds" onPress={() => seek(positionMs + 10000)} size={20} />
+            <View style={st.reviewWaveform}>
+              <Waveform peaks={peaks} progress={durationMs ? positionMs / durationMs : 0}
+                onSeek={fraction => seek(fraction * durationMs)} />
+              <T v="caption" color={p.sub}>{duration(positionMs)} / {duration(durationMs)}</T>
+            </View>
+          </View>
+        </View>
+      ) : null}
+      </View>
     );
   }
 
@@ -610,12 +642,14 @@ const st = StyleSheet.create({
   speed: { width: 48, height: 32, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   action: { alignItems: 'center', gap: 6, minWidth: 60, paddingVertical: 4 },
   actionIcon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  reviewScreen: { flex: 1 },
+  reviewFooter: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.md, paddingVertical: space.xs },
   reviewPlayer: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   reviewWaveform: { flex: 1, minWidth: 0 },
   reviewTabs: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
   reviewTab: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: space.sm, borderRadius: 12 },
   transcriptToolbar: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  timeButton: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.xs, minHeight: 44 },
+  timeButton: { width: 56, padding: space.xs, minHeight: 44 },
   transcriptBody: { gap: space.md, paddingBottom: space.lg },
-  transcriptSegment: { gap: space.xs, padding: space.md, borderWidth: StyleSheet.hairlineWidth, borderRadius: 16 },
+  transcriptSegment: { flexDirection: 'row', gap: space.sm, padding: space.sm, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12 },
 });
