@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="88" height="88" alt="DOT app icon" />
+  <img src="android/app/src/main/res/drawable-nodpi/solo_launcher_art.png" width="88" alt="DOT mascot logo" />
   <h1>DOT</h1>
   <p><strong>Record a conversation. Read it back. Ask DOT what was said.</strong></p>
   <p>An Android app for call recordings, voice notes, and searchable transcripts.</p>
@@ -8,9 +8,9 @@
 ## A look inside DOT
 
 <div align="center">
-  <img src="docs/screenshots/record.webp" width="244" alt="DOT Recordings screen with a voice note recording in progress" />
-  <img src="docs/screenshots/playback.webp" width="244" alt="DOT voice note player with playback and transcription controls" />
-  <img src="docs/screenshots/ask-dot.webp" width="244" alt="Ask DOT screen with suggested questions and voice controls" />
+  <img src="docs/screenshots/android-recording.webp" width="244" alt="DOT Recordings screen with a voice note recording in progress" />
+  <img src="docs/screenshots/android-playback.webp" width="244" alt="DOT voice note player with playback and transcription controls" />
+  <img src="docs/screenshots/android-ask-dot.webp" width="244" alt="Ask DOT screen with suggested questions and voice controls" />
 </div>
 
 <p align="center"><sub>DOT on Android.</sub></p>
