@@ -5,15 +5,26 @@
   <p>An Android app for call recordings, voice notes, and searchable transcripts.</p>
 </div>
 
-## A look inside DOT
+## DOT on Android
+
+Screenshots captured directly from DOT on a Realme Android phone.
+
+### Record and ask
 
 <div align="center">
-  <img src="docs/screenshots/android-recording.webp" width="244" alt="DOT Recordings screen with a voice note recording in progress" />
-  <img src="docs/screenshots/android-playback.webp" width="244" alt="DOT voice note player with playback and transcription controls" />
-  <img src="docs/screenshots/android-ask-dot.webp" width="244" alt="Ask DOT screen with suggested questions and voice controls" />
+  <img src="docs/screenshots/dot-recordings.webp" width="224" alt="Recordings home with the empty Starred filter" />
+  <img src="docs/screenshots/dot-ask.webp" width="224" alt="Ask DOT with voice and text input" />
+  <img src="docs/screenshots/dot-search.webp" width="224" alt="Recording search with a demo query and no results" />
 </div>
 
-<p align="center"><sub>DOT on Android.</sub></p>
+### Configure calls and set reminders
+
+<div align="center">
+  <img src="docs/screenshots/dot-settings.webp" width="174" alt="Recording and transcription preferences" />
+  <img src="docs/screenshots/dot-setup.webp" width="174" alt="Recorder readiness checklist" />
+  <img src="docs/screenshots/dot-reminders.webp" width="174" alt="Empty reminders list" />
+  <img src="docs/screenshots/dot-reminder-editor.webp" width="174" alt="Blank reminder editor" />
+</div>
 
 ## What you can do
 
