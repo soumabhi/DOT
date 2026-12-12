@@ -7,23 +7,23 @@
 
 ## DOT on Android
 
-Screenshots captured directly from DOT on a Realme Android phone.
+Screenshots captured directly from DOT on a Realme phone and presented in Android-style frames.
 
 ### Record and ask
 
 <div align="center">
-  <img src="docs/screenshots/dot-recordings.webp" width="224" alt="Recordings home with the empty Starred filter" />
-  <img src="docs/screenshots/dot-ask.webp" width="224" alt="Ask DOT with voice and text input" />
-  <img src="docs/screenshots/dot-search.webp" width="224" alt="Recording search with a demo query and no results" />
+  <img src="docs/screenshots/android-frame-dot-recordings.webp" width="224" alt="Recordings home with the empty Starred filter" />
+  <img src="docs/screenshots/android-frame-dot-ask.webp" width="224" alt="Ask DOT with voice and text input" />
+  <img src="docs/screenshots/android-frame-dot-search.webp" width="224" alt="Recording search with a demo query and no results" />
 </div>
 
 ### Configure calls and set reminders
 
 <div align="center">
-  <img src="docs/screenshots/dot-settings.webp" width="174" alt="Recording and transcription preferences" />
-  <img src="docs/screenshots/dot-setup.webp" width="174" alt="Recorder readiness checklist" />
-  <img src="docs/screenshots/dot-reminders.webp" width="174" alt="Empty reminders list" />
-  <img src="docs/screenshots/dot-reminder-editor.webp" width="174" alt="Blank reminder editor" />
+  <img src="docs/screenshots/android-frame-dot-settings.webp" width="174" alt="Recording and transcription preferences" />
+  <img src="docs/screenshots/android-frame-dot-setup.webp" width="174" alt="Recorder readiness checklist" />
+  <img src="docs/screenshots/android-frame-dot-reminders.webp" width="174" alt="Empty reminders list" />
+  <img src="docs/screenshots/android-frame-dot-reminder-editor.webp" width="174" alt="Blank reminder editor" />
 </div>
 
 ## What you can do
