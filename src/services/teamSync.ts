@@ -60,62 +60,8 @@ async function dequeue(id: string): Promise<void> {
   if (q.includes(id)) await setQueue(q.filter(x => x !== id));
 }
 
-async function sbGet<T>(url: string, key: string, path: string): Promise<T> {
-  const res = await fetch(`${url}/rest/v1/${path}`, {
-    headers: { apikey: key, Authorization: `Bearer ${key}` },
-  });
-  if (!res.ok) throw new Error(`Sync check failed (${res.status})`);
-  return res.json() as Promise<T>;
-}
-
-async function verifyCompanyAndDevice(s: Settings): Promise<{ url: string; key: string; code: string; deviceId: string }> {
-  const { url, key } = resolveCloud(s);
-  const code = s.teamCompanyCode.trim().toUpperCase();
-  const deviceId = s.teamDeviceId.trim().toUpperCase();
-  const hwId = await ensureHwId(s);
-
-  const companies = await sbGet<{ status: string; expires_at: string }[]>(
-    url, key, `companies?company_code=eq.${encodeURIComponent(code)}&select=status,expires_at&limit=1`,
-  );
-  const comp = companies?.[0];
-  if (!comp || comp.status !== 'active' || new Date(comp.expires_at).getTime() <= Date.now()) {
-    throw new Error('Company subscription paused or expired.');
-  }
-
-  const devices = await sbGet<{ id: number; status: string; bound_hw_id: string | null }[]>(
-    url, key, `team_devices?company_code=eq.${encodeURIComponent(code)}&device_id=eq.${encodeURIComponent(deviceId)}&select=id,status,bound_hw_id&limit=1`,
-  );
-  const dev = devices?.[0];
-  if (!dev || dev.status !== 'active') {
-    throw new Error('Device ID not active. Contact Super Admin.');
-  }
-  if (dev.bound_hw_id && dev.bound_hw_id !== hwId) {
-    throw new Error('This Device ID is bound to another phone.');
-  }
-
-  await fetch(`${url}/rest/v1/team_devices?id=eq.${dev.id}`, {
-    method: 'PATCH',
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/json',
-      Prefer: 'return=minimal',
-    },
-    body: JSON.stringify({
-      bound_hw_id: dev.bound_hw_id || hwId,
-      agent_name: s.teamAgentName.trim(),
-      last_seen_at: new Date().toISOString(),
-    }),
-  });
-
-  return { url, key, code, deviceId };
-}
-
-function buildPayload(call: CallRecord, s: Settings, code: string, deviceId: string) {
+function buildCallJson(call: CallRecord) {
   return {
-    company_code: code,
-    device_id: deviceId,
-    agent_name: s.teamAgentName.trim(),
     call_id: call.id,
     contact_name: call.contactName ?? null,
     title: call.title || call.contactName || 'Call',
@@ -133,26 +79,42 @@ function buildPayload(call: CallRecord, s: Settings, code: string, deviceId: str
     open_questions: call.ai?.openQuestions ?? [],
     transcript: (call.transcript ?? '').slice(0, 60_000),
     segments: (call.segments ?? []).slice(0, 400),
-    updated_at: new Date().toISOString(),
   };
+}
+
+async function rpcSync(s: Settings, call: CallRecord | null): Promise<void> {
+  const { url, key } = resolveCloud(s);
+  const hwId = await ensureHwId(s);
+  const res = await fetch(`${url}/rest/v1/rpc/dot_device_sync`, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      p_company_code: s.teamCompanyCode.trim().toUpperCase(),
+      p_device_id: s.teamDeviceId.trim().toUpperCase(),
+      p_hw_id: hwId,
+      p_agent_name: s.teamAgentName.trim(),
+      p_call: call ? buildCallJson(call) : null,
+    }),
+  });
+  if (!res.ok) {
+    let msg = `Sync error ${res.status}`;
+    try {
+      const j = await res.json();
+      if (j?.message) msg = j.message;
+    } catch {}
+    throw new Error(msg);
+  }
 }
 
 export async function syncCallToTeam(call: CallRecord, s: Settings): Promise<boolean> {
   if (!isTeamReady(s)) return false;
   if (!call.transcript?.trim() && !call.summaryText?.trim()) return false;
   try {
-    const { url, key, code, deviceId } = await verifyCompanyAndDevice(s);
-    const res = await fetch(`${url}/rest/v1/team_calls?on_conflict=${encodeURIComponent('company_code,call_id')}`, {
-      method: 'POST',
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      body: JSON.stringify(buildPayload(call, s, code, deviceId)),
-    });
-    if (!res.ok) throw new Error(`Sync error ${res.status}`);
+    await rpcSync(s, call);
     await dequeue(call.id);
     return true;
   } catch {
@@ -163,7 +125,7 @@ export async function syncCallToTeam(call: CallRecord, s: Settings): Promise<boo
 
 export async function syncAllToTeam(s: Settings): Promise<{ synced: number; failed: number }> {
   if (!isTeamReady(s)) throw new Error('Enter Company code, Device ID, and Agent name first.');
-  await verifyCompanyAndDevice(s);
+  await rpcSync(s, null);
   const all = await listCalls();
   const ready = all.filter(c => c.transcript?.trim() || c.summaryText?.trim()).slice(0, 50);
   let synced = 0;
