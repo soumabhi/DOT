@@ -1,4 +1,5 @@
-import { romanizeVoiceHindi, speechProvider } from '../src/services/voiceInput';
+import { romanizeVoiceHindi } from '../src/services/voiceInput';
+import { bodhanParams } from '../src/services/transcribe';
 import type { Settings } from '../src/services/storage';
 
 test('turns Hindi script and digits in a voice command into Roman Hinglish', () => {
@@ -8,8 +9,9 @@ test('turns Hindi script and digits in a voice command into Roman Hinglish', () 
     .toBe('kal 7 baje reminder laga');
 });
 
-test('keeps Sarvam audio fallback opt-in even with a saved key', () => {
-  const configured = { sttMode: 'device', sarvamKey: 'test' } as Settings;
-  expect(speechProvider(configured)).toBeNull();
-  expect(speechProvider({ ...configured, sttMode: 'auto' })).toBe('sarvam');
+test('routes Indic languages to Romanised script and English to native script on-phone', () => {
+  expect(bodhanParams({ speechLanguage: 'auto' } as Settings)).toEqual({ lang: 'hi', mode: 'romanised' });
+  expect(bodhanParams({ speechLanguage: 'hi' } as Settings)).toEqual({ lang: 'hi', mode: 'romanised' });
+  expect(bodhanParams({ speechLanguage: 'or' } as Settings)).toEqual({ lang: 'or', mode: 'romanised' });
+  expect(bodhanParams({ speechLanguage: 'en' } as Settings)).toEqual({ lang: 'en', mode: 'native' });
 });

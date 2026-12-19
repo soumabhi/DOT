@@ -1,16 +1,48 @@
 import { getCall, getSettings, saveCall, type CallRecord } from './storage';
 import { summarize } from './summarize';
 import { transcribeCall } from './transcribe';
-import { isLlmReady, releaseLlm, summarizeCall } from './llm';
-import { indexCall, isSearchReady, releaseSearch } from './vectorIndex';
+import { summarizeCall } from './llm';
 import { CR, type Recording } from '../native/CallRecorder';
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import { analyzeSpeakers } from './sarvamSpeakers';
-import { answerProvider } from './providerRoles';
 import { labeledTranscript } from './speakerNames';
+import { syncCallDigest } from './callDigest';
+import { Reminders } from '../native/Reminders';
+import { parseReminderTime, reminderFields } from './reminderFields';
 
 type Listener = (call: CallRecord) => void;
 const listeners = new Set<Listener>();
+
+export type QueueSnapshot = { activeId: string | null; queuedIds: string[] };
+type QueueListener = (snapshot: QueueSnapshot) => void;
+const queueListeners = new Set<QueueListener>();
+const queueOrder: string[] = [];
+
+export function getQueueSnapshot(): QueueSnapshot {
+  return { activeId: queueOrder[0] ?? null, queuedIds: queueOrder.slice(1) };
+}
+
+export function onQueueUpdated(fn: QueueListener): () => void {
+  queueListeners.add(fn);
+  fn(getQueueSnapshot());
+  return () => queueListeners.delete(fn);
+}
+
+function emitQueue() {
+  const snap = getQueueSnapshot();
+  queueListeners.forEach(l => l(snap));
+}
+
+function enqueueId(id: string): number {
+  if (!queueOrder.includes(id)) queueOrder.push(id);
+  emitQueue();
+  return queueOrder.indexOf(id);
+}
+
+function dequeueId(id: string) {
+  const idx = queueOrder.indexOf(id);
+  if (idx >= 0) queueOrder.splice(idx, 1);
+  emitQueue();
+}
 
 /** Subscribe to live progress of any call being processed. */
 export function onCallUpdated(fn: Listener): () => void {
@@ -28,24 +60,46 @@ async function update(call: CallRecord, patch: Partial<CallRecord>): Promise<Cal
 let queue: Promise<unknown> = Promise.resolve();
 const pending = new Map<string, Promise<void>>();
 
-export type RecordingModel = 'auto' | 'hi' | 'or' | 'sarvam';
+export type RecordingModel = 'hi' | 'or' | 'en' | 'gemini';
+
+export async function deleteCallTranscript(callId: string): Promise<void> {
+  const call = await getCall(callId);
+  if (!call) return;
+  if (call.audioPath && call.audioPath.endsWith('.wav')) {
+    await RNFS.unlink(call.audioPath).catch(() => { });
+  }
+  await update(call, {
+    transcript: undefined,
+    segments: undefined,
+    transcriptEngine: undefined,
+    speakerNames: undefined,
+    speakerJobId: undefined,
+    ai: undefined,
+    summary: undefined,
+    summaryText: undefined,
+    summaryEngine: undefined,
+    indexed: false,
+    progress: undefined,
+    error: undefined,
+    status: 'done',
+  });
+  void syncCallDigest();
+}
 
 export function rebuildCallTranscript(callId: string, model: RecordingModel, onProgress: (message: string) => void): Promise<void> {
   const existing = pending.get(callId);
   if (existing) return existing;
+  const pos = enqueueId(callId);
+  if (pos > 0) onProgress(`Queued (#${pos + 1})…`);
   const job = queue.then(async () => {
     const [call, settings] = await Promise.all([getCall(callId), getSettings()]);
     if (!call) throw new Error('Open a saved transcript first.');
-    onProgress('Preparing the complete recording');
+    onProgress('Preparing the complete recording…');
     const wav = await RNFS.exists(call.audioPath) ? call.audioPath : await CR.toWav16k(callId);
-    const result = await (model === 'sarvam'
-      ? (async () => {
-        if (!settings.sarvamKey.trim()) throw new Error('Connect Sarvam in Call Config.');
-        const segments = await analyzeSpeakers(settings.sarvamKey.trim(), wav, call.speakerJobId,
-          async speakerJobId => { await update(call, { speakerJobId }); }, onProgress);
-        return { text: segments.map(segment => segment.text).join('\n'), engine: 'Sarvam Saaras v4', segments };
-      })()
-      : transcribeCall(wav, { ...settings, speechLanguage: model, sttMode: model === 'auto' ? settings.sttMode : 'device' }, onProgress));
+    const nextSettings = model === 'gemini'
+      ? { ...settings, sttMode: 'cloud' as const }
+      : { ...settings, speechLanguage: model, sttMode: 'device' as const };
+    const result = await transcribeCall(wav, nextSettings, onProgress);
     if (!result.text.trim()) throw new Error('No speech recognized. The previous transcript is still saved.');
     const current = await getCall(callId);
     if (!current) return;
@@ -54,31 +108,91 @@ export function rebuildCallTranscript(callId: string, model: RecordingModel, onP
       speakerNames: undefined, speakerJobId: undefined, ai: undefined, summaryText: undefined,
       summary: summarize(result.text), summaryEngine: 'rules', indexed: false, error: undefined, status: 'done',
     });
-    if ((settings.cloudSummary && settings.sarvamKey.trim()) || await isLlmReady()) {
-      onProgress('Writing meeting notes');
+    if (settings.googleKey.trim()) {
+      onProgress('Writing meeting notes…');
       await writeNotes(current, settings);
     }
-  }).finally(() => pending.delete(callId));
+  }).finally(() => {
+    pending.delete(callId);
+    dequeueId(callId);
+  });
   pending.set(callId, job);
   queue = job.catch(() => { });
   return job;
 }
 
+function timestampedInput(call: CallRecord, fallback: string): string {
+  const segs = call.segments?.filter(s => s.text.trim()) ?? [];
+  if (!segs.length) return labeledTranscript(call) || fallback;
+  return segs.map(s => {
+    const mins = Math.floor(s.startMs / 60000);
+    const secs = String(Math.floor((s.startMs % 60000) / 1000)).padStart(2, '0');
+    return `[${mins}:${secs}] ${s.text.trim()}`;
+  }).join('\n');
+}
+
+async function maybeAutoScheduleReminder(call: CallRecord, followUp?: string) {
+  if (!followUp || followUp === 'unknown') return;
+  try {
+    const fields = reminderFields(followUp, new Date(call.startedAt));
+    if (!fields.date || !fields.time) return;
+    const dueAt = parseReminderTime(fields.date, fields.time);
+    if (!dueAt || dueAt <= Date.now()) return;
+    const existing = await Reminders.list().catch(() => []);
+    if (existing.some(r => r.recordingId === call.id && r.state === 'pending')) return;
+    const isMeeting = /meeting|meet|visit/i.test(followUp);
+    const alertAt = isMeeting && dueAt - 5 * 60_000 > Date.now() ? dueAt - 5 * 60_000 : dueAt;
+    const label = call.contactName ? `${call.contactName}: ${followUp}` : followUp;
+    await Reminders.save(null, label.slice(0, 180), alertAt, call.id, true, isMeeting ? dueAt : null);
+  } catch {
+    // Non-fatal: user can still tap Review reminder manually.
+  }
+}
+
+function alignTurnTimestamps(
+  turns: { startMs: number; speaker: string; text: string }[],
+  existing: { startMs: number; text: string }[] | undefined,
+  durationMs: number,
+): { startMs: number; speaker: string; text: string }[] {
+  if (!turns.length) return turns;
+  const maxExisting = existing?.reduce((m, s) => Math.max(m, s.startMs || 0), 0) ?? 0;
+  const totalMs = Math.max(durationMs > 0 ? durationMs : 0, maxExisting + 15_000, turns.length * 6_000);
+  const distinct = new Set(turns.map(t => Math.round(t.startMs / 1000))).size;
+  const monotonic = turns.every((t, i) => i === 0 || t.startMs >= turns[i - 1].startMs);
+  const inRange = turns.every(t => t.startMs >= 0 && t.startMs <= totalMs + 5_000);
+  if (turns.length === 1) return [{ ...turns[0], startMs: 0 }];
+  if (distinct >= Math.min(turns.length, 2) && monotonic && inRange && turns[turns.length - 1].startMs > 0) {
+    return turns;
+  }
+  const totalChars = Math.max(1, turns.reduce((sum, t) => sum + Math.max(10, t.text.length), 0));
+  let offset = 0;
+  return turns.map((t, i) => {
+    const ms = i === 0 ? 0 : Math.min(totalMs - 2_000, Math.round((offset / totalChars) * totalMs));
+    offset += Math.max(10, t.text.length);
+    return { ...t, startMs: Math.max(0, ms) };
+  });
+}
+
 async function writeNotes(call: CallRecord, settings: Awaited<ReturnType<typeof getSettings>>) {
   const transcript = call.transcript?.trim();
   if (!transcript) throw new Error('Open a saved transcript first.');
-  const cloud = settings.cloudSummary && !!settings.sarvamKey.trim();
-  try {
-    const ai = await summarizeCall(labeledTranscript(call) || transcript, settings);
-    const current = await getCall(call.id);
-    if (!current || current.transcript?.trim() !== transcript) throw new Error('The transcript changed while generating notes.');
-    await update(current, {
-      ai, summary: summarize(transcript), summaryText: ai.summary,
-      summaryEngine: cloud ? 'Sarvam 105B' : 'On-phone AI'
-    });
-  } finally {
-    if (!cloud) await releaseLlm();
-  }
+  const ai = await summarizeCall(timestampedInput(call, transcript), settings, { contactName: call.contactName, direction: call.direction });
+  const current = await getCall(call.id);
+  if (!current || current.transcript?.trim() !== transcript) throw new Error('The transcript changed while generating notes.');
+  const durationMs = current.endedAt && current.endedAt > current.startedAt ? current.endedAt - current.startedAt : 0;
+  const alignedTurns = ai.turns?.length ? alignTurnTimestamps(ai.turns, current.segments, durationMs) : undefined;
+  const speakerNames = alignedTurns?.length
+    ? Object.fromEntries([...new Set(alignedTurns.map(t => t.speaker))].map(s => [s, s]))
+    : undefined;
+  await update(current, {
+    ai: alignedTurns ? { ...ai, turns: alignedTurns } : ai,
+    summary: summarize(transcript),
+    summaryText: ai.summary,
+    ...(alignedTurns?.length ? { segments: alignedTurns, speakerNames } : {}),
+    summaryEngine: settings.googleModel === 'gemini-4-hydrogen' ? 'Gemini 4 Hydrogen' : 'Gemini 3.5 Flash-Lite',
+  });
+  void syncCallDigest();
+  void maybeAutoScheduleReminder(current, ai.followUp);
 }
 
 export function refreshCallNotes(callId: string): Promise<void> {
@@ -87,8 +201,7 @@ export function refreshCallNotes(callId: string): Promise<void> {
   const job = queue.then(async () => {
     const [call, settings] = await Promise.all([getCall(callId), getSettings()]);
     if (!call) throw new Error('Open a saved transcript first.');
-    const cloud = settings.cloudSummary && !!settings.sarvamKey.trim();
-    if (!cloud && !await isLlmReady()) throw new Error('Download the offline notes model in Call Config, or enable Sarvam notes.');
+    if (!settings.googleKey.trim()) throw new Error('Add your Gemini API key in Call Config.');
     await writeNotes(call, settings);
   }).finally(() => pending.delete(callId));
   pending.set(callId, job);
@@ -97,7 +210,7 @@ export function refreshCallNotes(callId: string): Promise<void> {
 }
 
 export function identifyCallSpeakers(callId: string, onProgress: (message: string) => void): Promise<void> {
-  return rebuildCallTranscript(callId, 'sarvam', onProgress);
+  return rebuildCallTranscript(callId, 'gemini', onProgress);
 }
 
 export async function nameCallSpeakers(callId: string, speakerNames?: Record<string, string>) {
@@ -113,8 +226,10 @@ export async function nameCallSpeakers(callId: string, speakerNames?: Record<str
 export function processCall(callId: string, recording?: Recording, automatic = false): Promise<void> {
   const existing = pending.get(callId);
   if (existing) return existing;
+  const pos = enqueueId(callId);
   const job = queue.then(async () => {
-    if (recording && !await getCall(callId)) {
+    const existingCall = await getCall(callId);
+    if (recording && !existingCall) {
       const wav = await CR.toWav16k(callId);
       await saveCall({
         id: callId,
@@ -128,10 +243,16 @@ export function processCall(callId: string, recording?: Recording, automatic = f
         consentAt: 0,
         automatic,
         status: 'processing',
+        progress: pos > 0 ? `Queued (#${pos + 1})…` : 'Preparing audio…',
       });
+    } else if (existingCall && !existingCall.transcript?.trim()) {
+      await update(existingCall, { status: 'processing', error: undefined, progress: 'Preparing audio…' });
     }
     await runPipeline(callId);
-  }).finally(() => pending.delete(callId));
+  }).finally(() => {
+    pending.delete(callId);
+    dequeueId(callId);
+  });
   pending.set(callId, job);
   queue = job.catch(() => { });
   return job;
@@ -173,39 +294,32 @@ async function runPipeline(callId: string): Promise<void> {
       return;
     }
 
-    // 2. AI summary
-    const isCloud = settings.cloudSummary && !!settings.sarvamKey.trim();
-    if (isCloud || (await isLlmReady())) {
+    // 2. AI summary (Gemini text-only, cached — never re-called if already generated)
+    if (settings.googleKey.trim() && !call.ai) {
       await update(call, { progress: 'Writing summary…' });
       try {
-        const ai = await summarizeCall(labeledTranscript(call) || text, settings);
+        const ai = await summarizeCall(timestampedInput(call, text), settings, { contactName: call.contactName, direction: call.direction });
+        const speakerNames = ai.turns?.length
+          ? Object.fromEntries([...new Set(ai.turns.map(t => t.speaker))].map(s => [s, s]))
+          : undefined;
         await update(call, {
           ai,
           title: ai.title && ai.title !== 'unknown' ? ai.title : call.title,
           summaryText: ai.summary,
-          summaryEngine: isCloud ? 'Sarvam 105B' : 'On-phone AI',
+          ...(ai.turns?.length ? { segments: ai.turns, speakerNames } : {}),
+          summaryEngine: settings.googleModel === 'gemini-4-hydrogen' ? 'Gemini 4 Hydrogen' : 'Gemini 3.5 Flash-Lite',
         });
+        void maybeAutoScheduleReminder(call, ai.followUp);
       } catch (e: any) {
         await update(call, { summaryEngine: `rules (LLM failed: ${e.message})` });
       }
-      if (!isCloud) await releaseLlm();
     } else {
       await update(call, { summaryEngine: 'rules' });
     }
 
-    // 3. Semantic index
-    if (settings.aiEngine === 'local' && (await isSearchReady())) {
-      await update(call, { progress: 'Indexing for search…' });
-      try {
-        await indexCall(call);
-        await update(call, { indexed: true });
-      } catch (e: any) {
-        await update(call, { indexed: false, error: `Search indexing failed: ${e.message}` });
-      }
-      await releaseSearch();
-    }
-
+    // 3. Done — update local digest and mark done
     await update(call, { status: 'done', progress: undefined });
+    void syncCallDigest();
   } catch (e: any) {
     await update(call, { status: 'error', progress: undefined, error: e.message ?? String(e) });
   }

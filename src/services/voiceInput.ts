@@ -1,44 +1,10 @@
-import { NativeModules } from 'react-native';
+import { Bodhan } from '../native/Bodhan';
+import { transcribeWithGoogle } from './googleAi';
 import type { Settings } from './storage';
-import { chooseSpeechRoute, speechRouteLabel, type SpeechRoute } from './speechLanguage';
-
-export function speechProvider(settings: Settings): 'sarvam' | null {
-  return settings.sttMode === 'auto' && settings.sarvamKey.trim() ? 'sarvam' : null;
-}
+import { transcribeWithBodhan } from './transcribe';
 
 export function canUseSpeech(_settings: Settings) {
-  return typeof NativeModules.DotNeedle?.transcribe === 'function';
-}
-
-export async function detectShrutiRoute(path: string, settings: Settings, onProgress?: (message: string) => void): Promise<SpeechRoute> {
-  const needle = NativeModules.DotNeedle;
-  if (!needle?.transcribe) throw new Error('Offline speech is unavailable on this device.');
-  let route: SpeechRoute;
-  if (settings.speechLanguage === 'auto') {
-    onProgress?.('Checking the spoken language on this phone…');
-    let windows: Record<string, number>[] = [];
-    try {
-      if (needle.detectSpeechLanguage) windows = await needle.detectSpeechLanguage(path);
-    } catch (error) {
-      console.warn('Offline speech language detection unavailable:', (error as Error).message);
-    }
-    route = chooseSpeechRoute(windows);
-  } else {
-    route = { language: settings.speechLanguage, evidence: 'manual' };
-  }
-  return route;
-}
-
-export async function transcribeWithShruti(path: string, settings: Settings, signal?: AbortSignal, onProgress?: (message: string) => void) {
-  if (signal?.aborted) throw new Error('Transcription cancelled.');
-  const needle = NativeModules.DotNeedle;
-  const route = await detectShrutiRoute(path, settings, onProgress);
-  if (signal?.aborted) throw new Error('Transcription cancelled.');
-  const engine = speechRouteLabel(route);
-  onProgress?.(`Transcribing with ${engine}…`);
-  const text: string = await needle.transcribe(path, route.language);
-  if (signal?.aborted) throw new Error('Transcription cancelled.');
-  return { text: text.trim(), engine, route };
+  return Boolean(Bodhan);
 }
 
 const consonants = [
@@ -76,7 +42,7 @@ export function romanizeVoiceHindi(text: string): string {
     let output = '';
     for (let index = 0; index < letters.length; index++) {
       const char = letters[index];
-      const code = char.charCodeAt(0);
+      const code = char.charCodeAt(0); 
       if (code >= 0x0915 && code <= 0x0939) {
         let sound = consonants[code - 0x0915];
         if (letters[index + 1] === '\u093c') {
@@ -101,6 +67,18 @@ export function romanizeVoiceHindi(text: string): string {
 }
 
 export async function transcribeQuestion(path: string, settings: Settings, signal: AbortSignal) {
-  const result = await transcribeWithShruti(path, { ...settings, speechLanguage: 'hi' }, signal);
-  return romanizeVoiceHindi(result.text);
+  if (signal.aborted) throw new Error('Transcription cancelled.');
+  const key = settings.googleKey?.trim();
+  if (key) {
+    try {
+      const fast = (await transcribeWithGoogle(key, path, 'hi')).trim();
+      if (signal.aborted) throw new Error('Transcription cancelled.');
+      if (fast) return romanizeVoiceHindi(fast);
+    } catch {
+      if (signal.aborted) throw new Error('Transcription cancelled.');
+    }
+  }
+  const text = await transcribeWithBodhan(path, { ...settings, speechLanguage: 'hi' });
+  if (signal.aborted) throw new Error('Transcription cancelled.');
+  return romanizeVoiceHindi(text);
 }

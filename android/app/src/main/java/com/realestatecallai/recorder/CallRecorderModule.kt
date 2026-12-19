@@ -228,6 +228,14 @@ class CallRecorderModule(private val ctx: ReactApplicationContext) :
         true
     }
 
+    @ReactMethod fun accessStatus(promise: Promise) = bg(promise) {
+        JSONObject().put("unlocked", AccessGate.isUnlocked(ctx)).toString()
+    }
+
+    @ReactMethod fun unlockAccess(code: String, promise: Promise) = bg(promise) {
+        AccessGate.unlock(ctx, code)
+    }
+
     @ReactMethod fun openScreen(name: String) {
         HelperManager.open(ctx, when (name) {
             "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS

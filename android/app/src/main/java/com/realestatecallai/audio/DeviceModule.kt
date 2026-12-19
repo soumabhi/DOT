@@ -214,6 +214,8 @@ class DeviceModule(private val ctx: ReactApplicationContext) : ReactContextBaseJ
                 val src = File(path)
                 val bytesPerSec = 32000
                 val chunkBytes = (chunkSeconds * bytesPerSec).toLong().let { it - (it % 2) }
+                val minChunkBytes = ((chunkSeconds * 0.92) * bytesPerSec).toLong().let { it - (it % 2) }
+                val maxChunkBytes = ((chunkSeconds * 1.16) * bytesPerSec).toLong().let { it - (it % 2) }
                 val dataLen = (src.length() - 44).coerceAtLeast(0)
                 val outDir = File(ctx.cacheDir, "chunks/${src.nameWithoutExtension}").apply {
                     deleteRecursively(); mkdirs()
@@ -224,7 +226,29 @@ class DeviceModule(private val ctx: ReactApplicationContext) : ReactContextBaseJ
                     var index = 0
                     val buf = ByteArray(64 * 1024)
                     while (offset < dataLen) {
-                        val len = minOf(chunkBytes, dataLen - offset)
+                        var len = minOf(chunkBytes, dataLen - offset)
+                        if (offset + maxChunkBytes < dataLen && minChunkBytes < maxChunkBytes) {
+                            var bestEnd = offset + len
+                            var bestEnergy = Long.MAX_VALUE
+                            var pos = offset + minChunkBytes
+                            val winBytes = 3200
+                            val winBuf = ByteArray(winBytes)
+                            while (pos + winBytes <= offset + maxChunkBytes) {
+                                raf.seek(44 + pos)
+                                val r = raf.read(winBuf, 0, winBytes)
+                                if (r < winBytes) break
+                                var energy = 0L
+                                var i = 0
+                                while (i < winBytes) {
+                                    val s = ((winBuf[i + 1].toInt() shl 8) or (winBuf[i].toInt() and 0xFF)).toShort().toLong()
+                                    energy += kotlin.math.abs(s)
+                                    i += 2
+                                }
+                                if (energy < bestEnergy) { bestEnergy = energy; bestEnd = pos + winBytes / 2 }
+                                pos += winBytes
+                            }
+                            len = (bestEnd - offset).let { it - (it % 2) }
+                        }
                         if (len < bytesPerSec / 2) break // skip a trailing fragment under 0.5 s
                         val f = File(outDir, "chunk_%03d.wav".format(index))
                         java.io.FileOutputStream(f).use { fos ->

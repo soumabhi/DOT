@@ -34,12 +34,12 @@ import { isLlmReady } from '../services/llm';
 import { parseReminderTime, reminderFields } from '../services/reminderFields';
 import { dealEvidence } from '../services/summarize';
 import { canUseSpeech, romanizeVoiceHindi } from '../services/voiceInput';
-import { identifyCallSpeakers, nameCallSpeakers, onCallUpdated, processCall, rebuildCallTranscript, refreshCallNotes, type RecordingModel } from '../services/pipeline';
+import { deleteCallTranscript, identifyCallSpeakers, nameCallSpeakers, onCallUpdated, processCall, rebuildCallTranscript, refreshCallNotes, type RecordingModel } from '../services/pipeline';
 
 import { exportTranscript, type TranscriptFormat } from '../services/transcriptExport';
 
 const SPEEDS = [1, 1.25, 1.5, 2];
-const SPEAKER_COLORS = ['#0E64FA', '#E11D48', '#16A34A', '#F59E0B', '#8B5CF6', '#06B6D4'];
+const SPEAKER_COLORS = ['#111827', '#4B5563', '#374151', '#6B7280', '#1F2937', '#52525B'];
 
 function Action({ Icon, label, onPress, color }: { Icon: any; label: string; onPress: () => void; color?: string }) {
   const p = useTheme();
@@ -117,8 +117,8 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
     getSettings().then(settings => {
       setCanTranscribe(canUseSpeech(settings));
       setNotesLanguage(settings.answerLanguage);
-      setCloudNotes(settings.cloudSummary && !!settings.sarvamKey.trim());
-      setCanIdentify(!!settings.sarvamKey.trim());
+      setCloudNotes(!!settings.googleKey.trim());
+      setCanIdentify(!!settings.googleKey.trim());
     }).catch(() => { });
     const off1 = onEvent('recordingsChanged', load);
     const off2 = onCallUpdated(c => c.id === id && setAi(c));
@@ -213,16 +213,11 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
     },
   ]);
   const generateNotes = () => {
-    const generate = () => {
-      setNotesBusy(true);
-      void refreshCallNotes(id).catch(error => Alert.alert('Could not generate notes', error.message))
-        .finally(() => setNotesBusy(false));
-    };
-    if (cloudNotes) Alert.alert('Generate notes with Sarvam?', 'DOT will send the transcript text for this recap.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Generate', onPress: generate },
-    ]);
-    else generate();
+    setNotesBusy(true);
+    void refreshCallNotes(id)
+      .then(async () => setAi(await getCall(id)))
+      .catch(error => Alert.alert('Could not generate notes', error.message))
+      .finally(() => setNotesBusy(false));
   };
   const installNotesModel = async () => {
     setModelStatus('Preparing download…');
@@ -275,7 +270,9 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
     const speakerName = (speaker?: string) => {
       if (!speaker) return '';
       const saved = ai?.speakerNames?.[speaker]?.trim();
-      return saved || (order.length > 1 ? speakerLabel(speaker, order) : '');
+      if (saved) return saved;
+      if (!/^speaker[_\s]?\d+$/i.test(speaker.trim())) return speaker.trim();
+      return order.length > 1 ? speakerLabel(speaker, order) : '';
     };
     const speakerColor = (speaker?: string) => SPEAKER_COLORS[Math.max(0, order.indexOf(speaker ?? '')) % SPEAKER_COLORS.length];
     const stats = speakerStats(segments, durationMs);
@@ -296,18 +293,28 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
     const changeModel = (model: RecordingModel, label: string) => {
       setModelOpen(false);
       Alert.alert(`Transcribe with ${label}?`,
-        model === 'sarvam'
-          ? 'Send this recording to Sarvam to transcribe and separate speakers. This may use API credits.'
-          : 'DOT will process the full recording. A successful result replaces the saved transcript and refreshes its notes.', [
+        model === 'gemini'
+          ? 'Send this recording to Gemini Transcribe 1 for fast cloud transcription.'
+          : 'DOT will transcribe this recording 100% offline on your phone (₹0) and refresh Minutes notes.', [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Transcribe', onPress: () => {
             setRebuilding(true);
-            setRebuildProgress('Preparing the complete recording');
+            setRebuildProgress('Queued for transcription…');
             void rebuildCallTranscript(id, model, setRebuildProgress)
               .catch(error => Alert.alert('Could not finish', error instanceof Error ? error.message : 'Try again.'))
               .finally(() => { setRebuilding(false); setRebuildProgress(''); });
           }
+        },
+      ]);
+    };
+    const removeTranscript = () => {
+      Alert.alert('Delete transcript?', 'This removes the saved transcript and AI notes to free space. Your audio recording stays saved.', [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete transcript', style: 'destructive', onPress: () => {
+            void deleteCallTranscript(id).catch(error => Alert.alert('Could not delete transcript', error instanceof Error ? error.message : 'Try again.'));
+          },
         },
       ]);
     };
@@ -360,7 +367,7 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                     : !canTranscribe ? 'Enable speech in Settings to turn this recording into text.'
                       : 'No transcript yet. DOT uses the speech mode you selected in Call Config.')}
                 </T>
-                {canStart && ai?.status !== 'done' ? (
+                {canStart ? (
                   <Button title={ai?.status === 'error' ? 'Retry' : 'Transcribe'} Icon={Sparkles} kind="secondary" onPress={analyze} />
                 ) : null}
               </>
@@ -377,33 +384,19 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                     </Pressable>
                   ))}
                 </View>
-                {legacyTranscript ? <Card>
-                <T v="body">This recording still has an older transcript.</T>
-                <Button title="Re-transcribe full recording" kind="secondary" disabled={rebuilding || processing || notesBusy}
-                  onPress={() => setModelOpen(true)} />
-              </Card> : null}
               {rebuilding ? <T v="body" color={p.primary}>{rebuildProgress}</T> : null}
               <Button title="Ask this call" Icon={Sparkles} kind="secondary" onPress={() => onAskCall(rec)} />
               {transcriptView === 'Summary' ? (
                 <>
-                  {!legacyTranscript ? (
-                    <Button title={notesBusy ? 'Writing meeting notes...' : 'Generate meeting notes'}
+                  {!cloudNotes ? (
+                    <Card>
+                      <T v="body" color={p.sub}>Please connect your Google API key in Call Config to generate call summaries.</T>
+                    </Card>
+                  ) : (
+                    <Button title={notesBusy ? 'Writing summary…' : (ai.ai ? 'Regenerate summary' : 'Generate summary')}
                       Icon={Sparkles} kind="secondary" disabled={notesBusy || processing || rebuilding}
                       onPress={generateNotes} />
-                  ) : null}
-                  {!notesReady && !cloudNotes && !legacyTranscript ? (
-                    <Card>
-                      <T v="label" color={p.sub}>OFFLINE NOTES MODEL</T>
-                      <T v="body">Meeting notes need a one-time 484 MB download. After that they are written without internet.</T>
-                      <Button title="Download and write notes" Icon={Download} disabled={!!modelStatus} onPress={installNotesModel} />
-                      {modelStatus ? <T v="caption" color={p.primary}>{modelStatus}</T> : null}
-                    </Card>
-                  ) : null}
-                  {(ai.ai || ai.summaryText) && order.length > 1 && unnamed.length ? (
-                    <Card>
-                      <T v="caption" color={p.sub}>The voices are unnamed, so notes say Speaker 1 and Speaker 2. Name them in the Transcript tab and the notes will use real names.</T>
-                    </Card>
-                  ) : null}
+                  )}
                   {ai.summaryText && ai.summaryText !== 'unknown' ? (
                     <Card>
                       <T v="label" color={p.sub}>CALL RECAP</T>
@@ -444,86 +437,20 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                           onPress={() => onReminder({ recordingId: id, title: meeting.text.slice(0, 200), date: meeting.date, time: meeting.time, meeting: true })} />
                       </Card>
                     ))}
-                    {!!evidence.length && (
-                      <Card>
-                        <T v="label" color={p.sub}>Amounts, deal terms and meetings in the transcript</T>
-                        {evidence.map(({ text, start }, index) => (
-                          <View key={index} style={st.row}>
-                            {start !== undefined ? <Pressable accessibilityRole="button" accessibilityLabel={`Play evidence at ${duration(start)}`}
-                              style={st.timeButton} onPress={() => CR.play(id, start, speed).catch(() => Alert.alert('Cannot play recording'))}>
-                              <T v="caption" color={p.primary}>{duration(start)}</T>
-                            </Pressable> : null}
-                            <T v="body" selectable style={st.reviewWaveform}>{text}</T>
-                          </View>
-                        ))}
-                      </Card>
-                    )}
-                    {!ai.ai?.keyPoints?.length && !!ai.summary?.highlights.length ? (
-                      <Card>
-                        <T v="label" color={p.sub}>Highlights from the transcript</T>
-                        {ai.summary.highlights.map((line, index) => <T v="body" key={index} selectable>{line}</T>)}
-                      </Card>
-                    ) : null}
-                    {!ai.summaryText && !ai.ai && !evidence.length && !ai.summary?.highlights.length
-                      ? <T v="body" color={p.sub}>No meeting notes yet.</T> : null}
+                    {cloudNotes && !ai.summaryText && !ai.ai && !meetingDrafts.length
+                      ? <T v="body" color={p.sub}>Tap Generate summary to create Minutes notes for this call.</T> : null}
                   </>
                 ) : (
                   <>
-                    <Segmented value={transcriptDisplay} options={[
-                      { value: 'original', label: 'Original' },
-                      { value: 'hinglish', label: 'Roman Hinglish' },
-                      ...(ai.ai?.cleanedTranscript ? [{ value: 'cleaned' as const, label: 'Cleaned' }] : []),
-                    ]} onChange={setTranscriptDisplay} />
-                    {transcriptDisplay === 'hinglish' ? <T v="caption" color={p.sub}>Hindi is shown in Latin letters. The saved transcript and audio stay as recorded.</T> : null}
-                    {stats.length ? (
-                      <Card>
-                        <View style={st.row}><Users size={16} color={p.primary} /><T v="label" color={p.sub}>WHO SPOKE</T></View>
-                        {stats.map(stat => (
-                          <Pressable key={stat.speaker} accessibilityRole="button"
-                            accessibilityLabel={`Rename ${speakerLabel(stat.speaker, order, ai?.speakerNames)}`}
-                            onPress={openNaming} style={{ gap: 4 }}>
-                            <View style={st.row}>
-                              <View style={[st.dot, { backgroundColor: speakerColor(stat.speaker) }]} />
-                              <T v="label" style={st.reviewWaveform}>{speakerLabel(stat.speaker, order, ai?.speakerNames)}</T>
-                              <T v="caption" color={p.sub}>{duration(stat.ms)} · {stat.percent}% · {stat.turns} turns</T>
-                            </View>
-                            <View style={{ height: 6, borderRadius: 3, backgroundColor: p.surfaceAlt, overflow: 'hidden' }}>
-                              <View style={{ height: 6, width: `${Math.max(2, stat.percent)}%`, backgroundColor: speakerColor(stat.speaker) }} />
-                            </View>
-                          </Pressable>
-                        ))}
-                        {unnamed.length ? <T v="caption" color={p.sub}>Tap to name the voices. The meeting notes use these names.</T> : null}
-                      </Card>
-                    ) : null}
-                    {suggestedNames ? (
-                      <Card>
-                        <T v="label" color={p.sub}>Names suggested from greetings</T>
-                        <T v="body">{Object.values(suggestedNames).join(' and ')}</T>
-                        <Button title="Review suggested names" kind="secondary" onPress={() => Alert.alert(
-                          'Use suggested names?', Object.entries(suggestedNames).map(([voice, name]) => `${speakerName(voice)}: ${name}`).join('\n'), [
-                          { text: 'Cancel', style: 'cancel' },
-                          { text: 'Use names', onPress: () => void nameCallSpeakers(id, suggestedNames).catch(() => Alert.alert('Could not save speaker names')) },
-                        ],
-                        )} />
-                      </Card>
-                    ) : null}
-                    {transcriptDisplay === 'cleaned' && ai.ai?.cleanedTranscript ? (
-                      <Card><T v="body" selectable style={st.transcriptText}>{ai.ai.cleanedTranscript}</T></Card>
-                    ) : (
-                      <>
-                        <View style={st.transcriptToolbar}>
-                          <View style={st.reviewWaveform}>
-                            <Input accessibilityLabel="Search this transcript" placeholder="Search transcript"
-                              value={transcriptQuery} onChangeText={setTranscriptQuery} />
-                          </View>
-                          <IconButton Icon={Share2} label="Share or export transcript" onPress={() => setExportOpen(true)} size={22} />
-                        </View>
-                        {ai.transcriptEngine && !legacyTranscript ? <T v="caption" color={p.sub}>{ai.transcriptEngine}</T> : null}
-                        {ai.transcriptEngine?.startsWith('Shruti') ? <T v="caption" color={p.sub}>Timestamps mark the start of each audio section.</T> : null}
-                        {speakerProgress ? <View style={st.row}><ActivityIndicator color={p.primary} /><T v="caption" color={p.sub}>{speakerProgress}</T></View> : null}
-                        {prefs.aiEnabled && canIdentify && rec.direction !== 'manual' && !speakers.length && !speakerProgress && !processing
-                          ? <Button title={ai.speakerJobId ? 'Resume speaker analysis' : 'Identify speakers'} kind="secondary" onPress={identify} /> : null}
-                        {segments.length ? lines.map(({ segment, index }) => {
+                    <View style={st.transcriptToolbar}>
+                      <View style={st.reviewWaveform}>
+                        <Input accessibilityLabel="Search this transcript" placeholder="Search transcript"
+                          value={transcriptQuery} onChangeText={setTranscriptQuery} />
+                      </View>
+                      <IconButton Icon={Share2} label="Share or export transcript" onPress={() => setExportOpen(true)} size={22} />
+                    </View>
+                    {ai.transcriptEngine ? <T v="caption" color={p.sub}>{ai.transcriptEngine}</T> : null}
+                    {segments.length ? lines.map(({ segment, index }) => {
                           const active = index === activeIndex;
                           const name = speakerName(segment.speaker);
                           return (
@@ -553,8 +480,6 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
                         ) : null}
                         {query && (segments.length ? !lines.length : !paragraphs.length)
                           ? <T v="body" color={p.sub}>No matching transcript text.</T> : null}
-                      </>
-                    )}
                   </>
                 )}
               </>
@@ -562,10 +487,10 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
           </View>
           <Sheet visible={modelOpen} onClose={() => setModelOpen(false)} title="Transcription model">
             <View style={st.transcriptBody}>
-              <Button title="Auto language · Shruti" kind="secondary" onPress={() => changeModel('auto', 'automatic language detection')} />
-              <Button title="Shruti Hindi / English" kind="secondary" onPress={() => changeModel('hi', 'Shruti Hindi')} />
-              <Button title="Shruti Odia / English" kind="secondary" onPress={() => changeModel('or', 'Shruti Odia')} />
-              {canIdentify ? <Button title="Sarvam · speaker separation" kind="secondary" onPress={() => changeModel('sarvam', 'Sarvam')} /> : null}
+              <Button title="Hinglish (Roman) · On phone ₹0" kind="secondary" onPress={() => changeModel('hi', 'Hinglish (Roman)')} />
+              <Button title="Odia (Roman) · On phone ₹0" kind="secondary" onPress={() => changeModel('or', 'Odia (Roman)')} />
+              <Button title="English · On phone ₹0" kind="secondary" onPress={() => changeModel('en', 'English')} />
+              {canIdentify ? <Button title="Gemini STT · Fast cloud" kind="secondary" onPress={() => changeModel('gemini', 'Gemini Transcribe 1')} /> : null}
             </View>
           </Sheet>
           <Sheet visible={nameOpen} onClose={() => setNameOpen(false)} title="Name the speakers">
@@ -615,7 +540,7 @@ export default function PlayerScreen({ id, onBack, onReminder, transcriptOpen, o
           { transcriptView === 'Transcript' ? (
           <View style={st.reviewTabs}>
             <Button title="Change model" kind="secondary" disabled={processing || rebuilding || notesBusy} onPress={() => setModelOpen(true)} />
-            {speakers.length >= 1 ? <Button title="Name speakers" kind="secondary" onPress={openNaming} /> : null}
+            <Button title="Delete transcript" kind="secondary" disabled={processing || rebuilding || notesBusy} onPress={removeTranscript} />
           </View>
         ) : null}
       < View style = { st.reviewPlayer } >

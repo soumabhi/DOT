@@ -9,7 +9,7 @@ import com.realestatecallai.reminders.ReminderModule
 
 class RecorderPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-        listOf(CallRecorderModule(reactContext), DeviceModule(reactContext), ReminderModule(reactContext), NeedleModule(reactContext))
+        listOf(CallRecorderModule(reactContext), DeviceModule(reactContext), ReminderModule(reactContext), NeedleModule(reactContext), BodhanModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
         emptyList()

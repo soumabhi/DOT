@@ -1,68 +1,67 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { Device } from '../native/Device';
-import { transcribeWithSarvam } from './stt';
-import { detectShrutiRoute, speechProvider, transcribeWithShruti } from './voiceInput';
-import { speechRouteLabel } from './speechLanguage';
-import type { Settings } from './storage';
+import { Bodhan } from '../native/Bodhan';
+import { transcribeWithGoogle } from './googleAi';
+import type { Settings, TranscriptSegment } from './storage';
 
 const CHUNK_SECONDS = 25;
 
-export type TranscribeResult = { text: string; engine: string; segments?: import('./storage').TranscriptSegment[] };
+export type TranscribeResult = { text: string; engine: string; segments?: TranscriptSegment[] };
 
-export async function transcribeCall(wavPath: string, settings: Settings, onProgress: (msg: string) => void): Promise<TranscribeResult> {
-  const route = await detectShrutiRoute(wavPath, settings, onProgress);
-  const engine = speechRouteLabel(route);
-  if (route.evidence === 'mixed' && speechProvider(settings)) {
-    try {
-      const mixed = await transcribeSarvamCall(wavPath, settings.sarvamKey, onProgress);
-      if (mixed.text.trim()) return mixed;
-    } catch {
-      onProgress('Continuing with on-device transcription');
-    }
-  }
-  const chunks = await Device.splitWav(wavPath, CHUNK_SECONDS);
-  const segments: NonNullable<TranscribeResult['segments']> = [];
-  try {
-    for (const [index, path] of chunks.entries()) {
-      onProgress(`${engine} ? ${index + 1}/${chunks.length}`);
-      const result = await transcribeWithShruti(path, { ...settings, speechLanguage: route.language });
-      if (result.text) segments.push({
-        text: result.text, startMs: index * CHUNK_SECONDS * 1000,
-      });
-    }
-  } finally {
-    if (chunks[0]) await RNFS.unlink(chunks[0].slice(0, chunks[0].lastIndexOf('/'))).catch(() => {});
-  }
-  return { text: segments.map(segment => segment.text).join('\n'), engine, segments };
+export function bodhanParams(settings: Settings): { lang: 'hi' | 'or' | 'en'; mode: 'native' | 'romanised' } {
+  const lang = settings.speechLanguage === 'en' ? 'en' : settings.speechLanguage === 'or' ? 'or' : 'hi';
+  const mode = lang === 'en' ? 'native' : 'romanised';
+  return { lang, mode };
 }
 
-export async function transcribeSarvamCall(wavPath: string, key: string, onProgress: (msg: string) => void): Promise<TranscribeResult> {
-  if (!key.trim()) throw new Error('Add a Sarvam key in Call Config.');
+export async function transcribeWithBodhan(
+  wavPath: string,
+  settings: Settings,
+): Promise<string> {
+  if (!Bodhan) throw new Error('On-phone ONNX speech engine is unavailable on this device.');
+  const { lang, mode } = bodhanParams(settings);
+  return (await Bodhan.transcribeChunk(wavPath, lang, mode)).trim();
+}
+
+export async function transcribeCall(
+  wavPath: string,
+  settings: Settings,
+  onProgress: (msg: string) => void,
+): Promise<TranscribeResult> {
+  const { lang, mode } = bodhanParams(settings);
+
+  if (settings.sttMode === 'cloud' && settings.googleKey.trim()) {
+    try {
+      onProgress('Transcribing with Gemini Transcribe 1…');
+      const text = await transcribeWithGoogle(settings.googleKey, wavPath, lang);
+      if (text.trim()) {
+        return { text: text.trim(), engine: `Gemini Transcribe 1 (${lang})`, segments: [{ text: text.trim(), startMs: 0 }] };
+      }
+    } catch {
+      onProgress('Gemini STT unavailable, switching to on-phone model…');
+    }
+  }
+
+  const engine = `Indic-Transcribe Flex (${lang} · ${mode})`;
   const chunks = await Device.splitWav(wavPath, CHUNK_SECONDS);
-  const segments: NonNullable<TranscribeResult['segments']> = [];
-  const parts: string[] = [];
+  const segments: TranscriptSegment[] = [];
   try {
     for (const [index, path] of chunks.entries()) {
-      onProgress(`Sarvam Saaras v4 ? ${index + 1}/${chunks.length}`);
-      const result = await transcribeWithSarvam(key.trim(), path, undefined, 'codemix');
-      const text = result.text.trim();
-      if (!text) continue;
-      parts.push(text);
-      const offset = index * CHUNK_SECONDS * 1000;
-      const timed = result.segments.filter(segment => segment && typeof segment.text === 'string' &&
-        Number.isFinite(segment.start) && segment.start >= 0 && segment.start < CHUNK_SECONDS);
-      if (!timed.length) segments.push({ text, startMs: offset });
-      for (const segment of timed) {
-        segments.push({
-          text: segment.text,
-          startMs: offset + Math.round(segment.start * 1000),
-          endMs: Number.isFinite(segment.end) && segment.end >= segment.start
-            ? offset + Math.round(Math.min(segment.end, CHUNK_SECONDS) * 1000) : undefined,
-        });
+      onProgress(`${engine} · ${index + 1}/${chunks.length}`);
+      const text = await transcribeWithBodhan(path, settings);
+      if (text) {
+        segments.push({ text, startMs: index * CHUNK_SECONDS * 1000 });
       }
     }
   } finally {
-    if (chunks[0]) await RNFS.unlink(chunks[0].slice(0, chunks[0].lastIndexOf('/'))).catch(() => {});
+    for (const path of chunks) {
+      if (path !== wavPath) await RNFS.unlink(path).catch(() => {});
+    }
   }
-  return { text: parts.join('\n'), engine: 'Sarvam Saaras v4', segments };
+
+  return {
+    text: segments.map(s => s.text).join(' ').trim(),
+    engine,
+    segments,
+  };
 }

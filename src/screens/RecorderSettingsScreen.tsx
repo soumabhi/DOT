@@ -63,10 +63,14 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
   const [log, setLog] = useState<Awaited<ReturnType<typeof CR.consentLog>> | null>(null);
   const [answerLanguage, setAnswerLanguage] = useState<Settings['answerLanguage'] | null>(null);
   const [savingLanguage, setSavingLanguage] = useState(false);
+  const [accessUnlocked, setAccessUnlocked] = useState(false);
+  const [accessCode, setAccessCode] = useState('');
+  const [accessError, setAccessError] = useState('');
 
   useEffect(() => {
     CR.getConfig().then(setCfg);
     CR.codecs().then(setCodecs);
+    CR.accessStatus().then(s => setAccessUnlocked(!!s.unlocked)).catch(() => {});
     getSettings().then(settings => setAnswerLanguage(settings.answerLanguage)).catch(() => {});
   }, []);
 
@@ -297,6 +301,42 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
           />
         </View>
         <Row Icon={Cpu} title="Call Config" subtitle="Choose a speech language, cloud fallback, and summary style." onPress={onOpenModels} />
+      </Section>
+
+      <Section title="Code">
+        {accessUnlocked ? (
+          <View style={styles.field}>
+            <T v="label" color={p.ok}>Unlocked</T>
+          </View>
+        ) : (
+          <View style={styles.field}>
+            <Input
+              value={accessCode}
+              onChangeText={t => { setAccessCode(t); if (accessError) setAccessError(''); }}
+              placeholder="Enter code"
+              accessibilityLabel="Access code"
+              secureTextEntry
+              keyboardType="number-pad"
+              maxLength={16}
+            />
+            {accessError ? <T v="caption" color={p.rec}>{accessError}</T> : null}
+            <Button
+              title="Unlock"
+              kind="secondary"
+              disabled={!accessCode.trim()}
+              onPress={async () => {
+                const ok = await CR.unlockAccess(accessCode.trim()).catch(() => false);
+                if (ok) {
+                  setAccessUnlocked(true);
+                  setAccessCode('');
+                  setAccessError('');
+                } else {
+                  setAccessError('Invalid code');
+                }
+              }}
+            />
+          </View>
+        )}
       </Section>
 
       <T v="caption" color={p.faint} style={{ textAlign: 'center', marginTop: space.md }}>Call Recorder · v1.0</T>

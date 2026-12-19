@@ -1,10 +1,8 @@
-import { NativeModules } from 'react-native';
 import type { Recording } from '../native/CallRecorder';
 import type { Settings } from './storage';
-import { chatWithSarvam } from './stt';
+import { routeWithGoogle } from './googleAi';
 import { reminderFields } from './reminderFields';
 import { answerProvider } from './providerRoles';
-import { proposeWithUdgam } from './udgamTools';
 
 export type CallQuery = { contact?: string; from?: string; through?: string; direction?: 'in' | 'out'; operation: 'list' | 'count' | 'answer' };
 export type DotTool =
@@ -42,13 +40,17 @@ export function matchContact(input: string, recordings: Recording[]): string | u
   const words: string[] = input.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? [];
   const lower = input.toLowerCase();
   const names = [...new Set(recordings.map(item => item.contactName).filter((name): name is string => !!name))];
+  const partsOf = (name: string) => name.toLowerCase().split(/[\s,._\-/|()]+/).filter(Boolean);
   return names.sort((a, b) => b.length - a.length).find(name => {
     if (name.length < 3) return false;
     if (lower === name.toLowerCase() || (name.includes(' ') && lower.includes(name.toLowerCase()))) return true;
-    const first = name.split(/\s+/)[0].toLowerCase();
+    const parts = partsOf(name);
+    const first = parts[0] ?? name.toLowerCase();
     const key = nameKey(first);
-    const matches = words.includes(first) || (key.length >= 3 && words.some(word => nameKey(word) === key));
-    return matches && names.filter(other => nameKey(other.split(/\s+/)[0]) === key).length === 1;
+    const firstMatches = (first.length >= 3 && words.includes(first)) || (key.length >= 3 && words.some(word => nameKey(word) === key));
+    if (firstMatches && names.filter(other => nameKey(partsOf(other)[0] ?? other) === key).length === 1) return true;
+    const anyPartMatches = parts.some(part => part.length >= 3 && words.includes(part));
+    return anyPartMatches && names.filter(other => partsOf(other).some(part => part.length >= 3 && words.includes(part))).length === 1;
   });
 }
 
@@ -128,10 +130,10 @@ export async function routeDotTool(q: string, recordings: Recording[], settings:
     : /\b(today|aaj)\b|आज|ଆଜି/i.test(q) ? localDate(now) : undefined);
   const reminder = !recallRequest && /\b(remind me|set (?:a |an )?reminder|yaad dila|reminder laga|reminder set|reminder daal)\b|याद दिला|रिमाइंडर.*(?:लग|सेट)|ମନେ ପକା/i.test(q);
   const listing = /\b(my reminders|show.*reminders|list.*reminders|pending reminders)\b|रिमाइंडर.*(?:दिखा|बताओ)|कौन.*रिमाइंडर/i.test(q);
-  const callWords = /\b(calls?|called|recordings?|transcripts?|voice notes?|baat ki|baat hui)\b|कॉल|रिकॉर्डिंग|फोन|बात (?:की|हुई|किए)|ଫୋନ|କଲ୍/i.test(q);
+  const callWords = /\b(calls?|called|recordings?|transcripts?|voice notes?|baat ki|baat hui|kisse baat|phone kiya|call aaya)\b|कॉल|रिकॉर्डिंग|फोन|बात (?:की|हुई|किए)|ଫୋନ|କଲ୍/i.test(q);
   const operation = /\b(how many|count|kitne|kitni)\b|कितने|कितनी|କେତେ/i.test(q) ? 'count'
     : /\b(who called|list|show.*calls|dikhao|dikhana|dikha do)\b|किसने (?:फोन|कॉल)|कॉल.*दिखा|दिखा दो/i.test(q) ? 'list' : 'answer';
-  const direction = /\bincoming\b/i.test(q) ? 'in' : /\boutgoing\b/i.test(q) ? 'out' : undefined;
+  const direction = /\b(incoming|aane wale|aayi)\b/i.test(q) ? 'in' : /\b(outgoing|kiye hue|gayi)\b/i.test(q) ? 'out' : undefined;
   const expected = listing ? 'list_reminders' : reminder ? 'draft_reminder' : contact || callWords ? 'query_calls' : undefined;
   if (reminder && !listing) return { name: 'draft_reminder', args: {
     title: q.replace(/^(?:(?:please\s+)?remind me(?:\s+to)?|मुझे|mujhe)\s*/i, '').slice(0, 200), ...fields, date: fields.date || namedDate(q, now) } };
@@ -142,37 +144,12 @@ export async function routeDotTool(q: string, recordings: Recording[], settings:
   if (listing && (period || !/\b(week|month)\b|हफ्त|महीन/i.test(q))) return { name: 'list_reminders', args: { from: period, through: explicitDates[1] ?? period } };
 
   const instructions = `Local time is ${clock}. Route this request using the English tool descriptions. Input can be English, Hindi, Hinglish, or Odia. Resolve explicit month names and relative dates using local time. Never invent a missing time. Prefer a call lookup when asked what a person said, agreed to, or whether a discussed task was complete.`;
-  if (expected && !signal?.aborted) {
+  if (useCloud && answerProvider(settings) === 'google' && !signal?.aborted) {
     try {
-      const proposal = parseTool(await proposeWithUdgam(q, instructions +
-        ' Respond with JSON containing name and args. Select only a tool in this schema: ' + JSON.stringify(tools), signal));
-      if (proposal?.name === 'query_calls' && expected === 'query_calls' &&
-          (!proposal.args.contact || contact) && (proposal.args.from || proposal.args.through)) {
-        return { ...proposal, args: { ...proposal.args, contact, direction, operation } };
-      }
-      if (proposal?.name === 'list_reminders' && expected === 'list_reminders' &&
-          (proposal.args.from || proposal.args.through)) return proposal;
-    } catch { /* The bundled Needle and local matching remain available. */ }
-  }
-  const needle = NativeModules.DotNeedle as { route: (input: string, schema: string, instructions: string) => Promise<string> } | undefined;
-  if (needle && /^[\x00-\x7F]+$/.test(q) && !signal?.aborted) {
-    try {
-      const result = JSON.parse(await needle.route(q, JSON.stringify(tools), instructions));
-      const plan = parseTool(result.function_calls?.[0]);
-      if (result.success === true && plan && plan.name !== 'chat' && (!expected || plan.name === expected)) return plan.name === 'draft_reminder'
-        ? { ...plan, args: { ...plan.args, date: fields.date || namedDate(q, now), time: fields.time } } : plan;
-    } catch { /* Continue with cloud or local matching. */ }
-  }
-  if (useCloud && answerProvider(settings) === 'sarvam' && !signal?.aborted) {
-    try {
-      const messages = [{ role: 'system', content: instructions +
-        ' Return a single JSON object with name and args. Use name chat with empty args for general knowledge. Request only an available tool. ' + JSON.stringify(tools) },
-      { role: 'user', content: q }];
-      const raw = await chatWithSarvam(settings.sarvamKey, messages, 1500, signal);
-      const plan = parseTool(JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)));
+      const plan = parseTool(await routeWithGoogle(settings.googleKey, q, instructions, tools, signal, settings.googleModel));
       if (plan && plan.name !== 'chat' && (!expected || plan.name === expected)) return plan.name === 'draft_reminder'
-        ? { ...plan, args: { ...plan.args, date: fields.date || namedDate(q, now), time: fields.time } } : plan;
-    } catch { /* Use the local result when the provider is unavailable. */ }
+        ? { ...plan, args: { ...plan.args, date: plan.args.date || fields.date || namedDate(q, now), time: plan.args.time || fields.time } } : plan;
+    } catch { /* Continue with local matching. */ }
   }
   if (listing) return { name: 'list_reminders', args: { from: period, through: explicitDates[1] ?? period } };
   if (contact || callWords) return { name: 'query_calls', args: { contact, from: period, through: explicitDates[1] ?? period, direction, operation } };

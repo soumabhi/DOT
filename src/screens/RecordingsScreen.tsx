@@ -1,5 +1,5 @@
 import { listCalls } from '../services/storage';
-import { onCallUpdated } from '../services/pipeline';
+import { onCallUpdated, onQueueUpdated, type QueueSnapshot } from '../services/pipeline';
 import { removeRecordings } from '../services/removeRecordings';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, SectionList, StyleSheet, View } from 'react-native';
@@ -177,6 +177,8 @@ export default function RecordingsScreen({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selecting = selected.size > 0;
   const [callText, setCallText] = useState<Map<string, string[]>>(new Map());
+  const [queueSnap, setQueueSnap] = useState<QueueSnapshot>({ activeId: null, queuedIds: [] });
+  useEffect(() => onQueueUpdated(setQueueSnap), []);
 
   useEffect(() => {
     if (!searching) return;
@@ -314,7 +316,6 @@ export default function RecordingsScreen({
           {ready ? (
             <View style={st.quickLinks}>
               <Button title="Call settings" kind="ghost" onPress={onSettings} style={st.quickLink} />
-              <Button title="Recorder setup" kind="ghost" onPress={onSetup} style={st.quickLink} />
             </View>
           ) : (
             <Button title="Record voice note" Icon={Mic} kind="secondary" onPress={status?.permissions.RECORD_AUDIO ? () => CR.recordVoiceNote() : onSetup} />
@@ -324,6 +325,14 @@ export default function RecordingsScreen({
 
       {searching ? (
         <Input autoFocus accessibilityLabel="Search recordings and transcripts" placeholder="Search calls or transcript text" value={query} onChangeText={setQuery} />
+      ) : null}
+
+      {queueSnap.activeId ? (
+        <Card style={{ paddingVertical: space.sm, paddingHorizontal: space.md }}>
+          <T v="caption" color={p.primary}>
+            {`Transcribing on phone${queueSnap.queuedIds.length ? ` · ${queueSnap.queuedIds.length} queued` : ''}…`}
+          </T>
+        </Card>
       ) : null}
 
       <View style={st.libraryLabel}>

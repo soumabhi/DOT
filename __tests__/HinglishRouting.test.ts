@@ -1,7 +1,8 @@
-﻿import { routeDotTool } from '../src/services/askTools';
+import { routeDotTool } from '../src/services/askTools';
 import type { Recording } from '../src/native/CallRecorder';
 import type { Settings } from '../src/services/storage';
 
+jest.mock('@dr.pogodin/react-native-fs', () => ({ readFile: jest.fn() }));
 jest.mock('../src/services/stt', () => ({ chatWithSarvam: jest.fn() }));
 jest.mock('../src/services/udgamTools', () => ({ proposeWithUdgam: jest.fn() }));
 

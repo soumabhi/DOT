@@ -128,7 +128,7 @@ object PcmDecoder {
         }
     }
 
-    /** Writes a 16 kHz mono PCM16 WAV (input for speech-to-text). */
+    /** Writes a 16 kHz mono PCM16 WAV with anti-aliased low-pass downsampling (input for speech-to-text). */
     fun toWav16kMono(src: File, dest: File) {
         val raf = RandomAccessFile(dest, "rw").apply { setLength(0); write(ByteArray(44)) }
         var dataBytes = 0L
@@ -137,12 +137,35 @@ object PcmDecoder {
         decode(src) { s, n, ch, rate ->
             val step = rate / 16000.0
             val frames = n / ch
+            val mono = FloatArray(frames)
+            for (i in 0 until frames) {
+                var sum = 0f
+                val base = i * ch
+                for (c in 0 until ch) sum += s[base + c]
+                mono[i] = sum / ch
+            }
+            val radius = (step * 0.75).toInt().coerceAtLeast(1)
             bb.clear()
             while (pos < frames) {
-                val f = pos.toInt()
-                var sum = 0
-                for (c in 0 until ch) sum += s[f * ch + c]
-                bb.putShort((sum / ch).toShort())
+                val center = pos.toInt()
+                val sample = if (step <= 1.05) {
+                    val next = (center + 1).coerceAtMost(frames - 1)
+                    val frac = (pos - center).toFloat()
+                    mono[center] * (1f - frac) + mono[next] * frac
+                } else {
+                    var acc = 0f
+                    var wsum = 0f
+                    val lo = (center - radius).coerceAtLeast(0)
+                    val hi = (center + radius).coerceAtMost(frames - 1)
+                    for (k in lo..hi) {
+                        val dist = kotlin.math.abs(k - pos).toFloat()
+                        val w = (1f - dist / (radius + 1f)).coerceAtLeast(0.05f)
+                        acc += mono[k] * w
+                        wsum += w
+                    }
+                    acc / wsum
+                }
+                bb.putShort(sample.toInt().coerceIn(-32768, 32767).toShort())
                 if (bb.remaining() < 2) { raf.write(bb.array(), 0, bb.position()); dataBytes += bb.position(); bb.clear() }
                 pos += step
             }

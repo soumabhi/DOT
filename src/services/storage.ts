@@ -40,6 +40,8 @@ export type SttMode = 'device' | 'cloud' | 'auto';
 export type Settings = {
   sarvamKey: string;
   googleKey: string;
+  googleModel: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+  openVinoUrl: string;
   callAnswerEngine: 'selected' | 'google';
   aiWorkflow: 'split' | 'single';
   answerLanguage: 'en' | 'hi' | 'hinglish' | 'od';
@@ -62,18 +64,20 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   sarvamKey: '',
   googleKey: '',
-  callAnswerEngine: 'selected',
+  googleModel: 'gemini-3.5-flash-lite',
+  openVinoUrl: 'http://127.0.0.1:8790',
+  callAnswerEngine: 'google',
   aiWorkflow: 'split',
   answerLanguage: 'hinglish',
   answerLanguageVersion: 2,
   dotVoiceId: '',
   dotVoicePreset: 'shubh',
-  dotVoiceLanguage: 'en-IN',
-  aiEngine: 'none',
+  dotVoiceLanguage: 'hi-IN',
+  aiEngine: 'google',
   sttMode: 'device',
-  speechLanguage: 'auto',
+  speechLanguage: 'hi',
   speechLanguageVersion: 1,
-  cloudSummary: false,
+  cloudSummary: true,
   consentLanguage: 'hi-IN',
   speakConsent: true,
   preferShizuku: true,

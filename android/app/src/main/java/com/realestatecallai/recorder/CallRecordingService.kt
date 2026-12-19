@@ -189,6 +189,10 @@ class CallRecordingService : Service() {
     }
 
     private fun onCallStarted(direction: String, number: String?) {
+        if (!AccessGate.canRecordCall(this)) {
+            if (current == null) stopSelfSafely()
+            return
+        }
         if (current?.inCall == true) return
         if (current != null) finish(save = true, stopService = false)
         val cfg = RecorderConfig.load(this)
@@ -242,6 +246,10 @@ class CallRecordingService : Service() {
     }
 
     private fun startRecording(manualIfNoCall: Boolean) {
+        if (!manualIfNoCall && !AccessGate.canRecordCall(this)) {
+            if (current == null) stopSelfSafely()
+            return
+        }
         var live = current
         if (live == null) {
             if (!manualIfNoCall) return
@@ -398,6 +406,7 @@ class CallRecordingService : Service() {
             put("note", "")
         }
         RecordingRepository.add(this, entry)
+        if (live.direction != "manual") AccessGate.recordCompletedCall(this)
         if (cfg.autoExport) runCatching {
             RecordingRepository.update(this, entry.optString("id"), JSONObject().put("exportedUri", Exporter.exportToMusic(this, dest)))
         }

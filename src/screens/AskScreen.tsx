@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Keyboard, Linking, PermissionsAndroid, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { ArrowLeft, ArrowUp, AudioLines, Mic, Play, Square, Volume2 } from 'lucide-react-native';
+import { Alert, AppState, Keyboard, Linking, PermissionsAndroid, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { RichAnswer, ThinkingTicker } from '../ui/RichAnswer';
+import { ArrowLeft, ArrowUp, AudioLines, Mic, Play, Square } from 'lucide-react-native';
 import { answerQuestion } from '../services/rag';
 import { CR, usePlayer, type Recording } from '../native/CallRecorder';
 import { Reminders, type ReminderDraft } from '../native/Reminders';
 import { parseReminderTime } from '../services/reminderFields';
 import { dateBounds, matchContact, routeDotTool } from '../services/askTools';
-import { speakAsDot, stopDotVoice } from '../services/dotVoice';
 import { getCall, getSettings, listCalls } from '../services/storage';
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import { Device } from '../native/Device';
 import { canUseSpeech, transcribeQuestion } from '../services/voiceInput';
 import { answerFrom, answerGeneralQuestion, answerThisCall } from '../services/llm';
 import { Header, Input, ScrollFade, T, useScrollFade } from '../ui/components';
@@ -48,8 +47,6 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
     recording.current = null;
     clearTimer();
     CR.cancelVoiceQuestion().catch(() => {});
-    Device.stopSpeaking().catch(() => {});
-    stopDotVoice().catch(() => {});
   }, [clearTimer]);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [draft, setDraft] = useState('');
@@ -57,13 +54,14 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
   const scopedRequest = useRef<AbortController | null>(null);
   const scopedQuestions = useRef<string[]>([]);
   const generalHistory = useRef<{ role: 'user' | 'assistant'; text: string }[]>([]);
+  const callContext = useRef<{ contact?: string; callIds: string[]; history: { role: 'user' | 'assistant'; text: string }[] }>({ callIds: [], history: [] });
   const [busy, setBusy] = useState(false);
   const [statusText, setStatusText] = useState('');
-  const voice = useRef<AbortController | null>(null);
-  const [speaking, setSpeaking] = useState<string | null>(null);
   useEffect(() => () => {
     scopedRequest.current?.abort();
-    if (selectedCall) CR.playerStop().catch(() => {});
+    if (selectedCall) {
+      try { CR.playerStop(); } catch {}
+    }
   }, [selectedCall]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
@@ -75,43 +73,9 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
     });
     return () => {
       sub.remove();
-      voice.current?.abort();
       cancelMic();
     };
   }, [cancelMic]);
-
-  const speak = (id: string, answer: string) => {
-    if (speaking === id) {
-      voice.current?.abort();
-      Device.stopSpeaking().catch(() => {});
-      stopDotVoice().catch(() => {});
-      setSpeaking(null);
-      return;
-    }
-    Alert.alert('Read this answer aloud?', 'With Sarvam connected, DOT sends up to 950 characters of the answer to generate speech. Otherwise your phone reads it aloud.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Speak', onPress: () => {
-        voice.current?.abort();
-        const controller = new AbortController();
-        voice.current = controller;
-        setSpeaking(id);
-        getSettings().then(settings => speakAsDot(answer, settings, controller.signal)).then(duration => {
-          if (duration > 0) setTimeout(() => {
-            if (voice.current === controller && !controller.signal.aborted) {
-              setSpeaking(null);
-              stopDotVoice().catch(() => {});
-            }
-          }, duration + 250);
-          else setSpeaking(null);
-        }).catch(error => {
-          if (!controller.signal.aborted) {
-            setSpeaking(null);
-            Alert.alert('Dot voice unavailable', error.message);
-          }
-        });
-      } },
-    ]);
-  };
 
   const ask = async (utterance: string, signal?: AbortSignal): Promise<string | undefined> => {
     const q = utterance.trim();
@@ -128,7 +92,7 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
 
     try {
       const [settings, recordings] = await Promise.all([getSettings(), CR.list()]);
-      const hasCloud = cloudEnabled && answerProvider(settings) === 'sarvam';
+      const hasCloud = cloudEnabled && answerProvider(settings) === 'google';
       const tool = await routeDotTool(q, selectedCall ? [selectedCall] : recordings, settings, hasCloud, signal);
       if (signal?.aborted) return;
       if (tool.name === 'daily_recap') {
@@ -216,11 +180,12 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
         })));
       }
       const previous = messages[messages.length - 1];
-      const followUp = /^(?:and\b|also\b|what about\b|\u0914\u0930|\u092b\u093f\u0930|\u0b24\u0b3e\u0b2a\u0b30\u0b47)/i.test(q);
-      const priorIds = new Set(tool.name === 'chat' && followUp ? previous?.sources?.map(source => source.callId) : []);
+      const followUp = /^(?:and\b|also\b|what about\b|aur\b|phir\b|usne\b|uska\b|unhone\b|woh?\b|\u0914\u0930|\u092b\u093f\u0930|\u0b24\u0b3e\u0b2a\u0b30\u0b47)/i.test(q)
+        || (!!callContext.current.contact && /\b(budget|meeting|kab|kahan|kitna|kya bola|usne|uska|unhone|flat|property|price|amount|date|time|next|agreed|decide)\b/i.test(q));
+      const priorIds = new Set(tool.name === 'chat' && followUp ? (previous?.sources?.map(source => source.callId) ?? callContext.current.callIds) : []);
       if (tool.name === 'chat' && !priorIds.size) {
         if (!hasCloud) return replyTo('General questions need a cloud provider. Enable cloud access in Call Config.');
-        setStatusText('Preparing an answer...');
+        setStatusText('Asking DOT…');
         const answer = await answerGeneralQuestion(q, generalHistory.current, settings);
         if (!signal?.aborted) {
           generalHistory.current = [...generalHistory.current.slice(-4), { role: 'user', text: q }, { role: 'assistant', text: answer }];
@@ -228,8 +193,9 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
         return replyTo(answer);
       }
       const query = tool.name === 'query_calls' ? tool.args : { operation: 'answer' as const };
-      const contact = query.contact ? matchContact(query.contact, recordings) : undefined;
-      if (query.contact && !contact) return replyTo(`I could not match "${query.contact}" to a saved call contact.`);
+      const matchedContact = query.contact ? matchContact(query.contact, recordings) : undefined;
+      if (query.contact && !matchedContact) return replyTo(`I could not match "${query.contact}" to a saved call contact.`);
+      const contact = matchedContact ?? (followUp ? callContext.current.contact : undefined);
       const { start, end } = dateBounds(query.from, query.through);
       const scope = recordings.filter(recording => recording.direction !== 'manual'
         && recording.startedAt >= start && recording.startedAt < end
@@ -267,43 +233,65 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
         return replyTo(recapOverview || 'No processed recordings match this request. Open a saved recording to turn it into text.');
       }
 
-      const retrieved = answerQuestion(q, transcribed, 8).sources;
-      const rawHits = !recap && retrieved.length ? retrieved : transcribed.slice(0, 8).map(c => ({
-        callId: c.id,
-        startedAt: c.startedAt,
-        text: [c.summaryText, ...(c.ai?.keyPoints ?? []), c.transcript?.slice(0, 1000)].filter(Boolean).join('\n'),
-      }));
-      if (!rawHits.length) {
-        return replyTo('No matching excerpts were found. Try a contact name, a keyword, or an exact date.');
-      }
-      const hits: Source[] = rawHits.map(h => {
-        const c = calls.find(x => x.id === h.callId);
+      // Summary-first intelligent context: 1 compact dated digest per call (fast, cheap, date-aware).
+      const orderedCalls = [...transcribed].sort((a, b) => a.startedAt - b.startedAt).slice(-10);
+      const retrieved = answerQuestion(q, orderedCalls, 6).sources;
+      const hits: Source[] = orderedCalls.map(c => {
+        const who = recordingsById.get(c.id)?.contactName ?? c.title ?? 'Call';
+        const dateStr = new Date(c.startedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+        const timeStr = new Date(c.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        const parts: string[] = [];
+        if (c.summaryText?.trim()) parts.push(`Summary: ${c.summaryText.trim()}`);
+        if (c.ai?.keyPoints?.length) parts.push(`Key points: ${c.ai.keyPoints.slice(0, 5).join(' | ')}`);
+        if (c.ai?.decisions?.length) parts.push(`Decisions: ${c.ai.decisions.slice(0, 3).join(' | ')}`);
+        if (c.ai?.followUp && c.ai.followUp !== 'unknown') parts.push(`Follow-up: ${c.ai.followUp}`);
+        const ragMatch = retrieved.find(r => r.callId === c.id);
+        if (!parts.length) {
+          parts.push((ragMatch?.text || c.transcript || '').slice(0, 900));
+        } else if (ragMatch?.text && !parts.join(' ').includes(ragMatch.text.slice(0, 60))) {
+          parts.push(`Excerpt: ${ragMatch.text.slice(0, 350)}`);
+        }
         return {
-          callId: h.callId,
-          startedAt: h.startedAt,
-          label: `${recordingsById.get(h.callId)?.contactName ?? c?.title ?? 'Call'} · ${new Date(h.startedAt).toLocaleDateString()}`,
-          text: h.text.slice(0, 1800),
+          callId: c.id,
+          startedAt: c.startedAt,
+          label: `${who} · ${dateStr}, ${timeStr}`,
+          text: parts.join('\n').slice(0, 1400),
         };
       });
 
       if (signal?.aborted) return;
 
-      let fallbackNote = 'Enable AI tools and connect Sarvam in Settings to get generated answers.';
       if (hasCloud) {
-        setStatusText('Asking Sarvam...');
+        setStatusText('Asking DOT…');
         try {
+          const sameTopic = contact && callContext.current.contact === contact;
+          const historyForTurn = sameTopic ? callContext.current.history : [];
           const reply = await answerFrom(
             q,
             hits.map(h => ({ label: h.label, text: h.text })),
             settings,
+            historyForTurn,
           );
-          return replyTo(recap ? `${recapOverview}\n\nSummary of ${hits.length} processed calls:\n${reply}` : reply, hits);
+          if (!signal?.aborted) {
+            callContext.current = {
+              contact: contact ?? callContext.current.contact,
+              callIds: [...new Set(hits.map(h => h.callId))],
+              history: [...historyForTurn.slice(-4), { role: 'user', text: q }, { role: 'assistant', text: reply }],
+            };
+          }
+          return replyTo(recap ? `${recapOverview}\n\n${reply}` : reply, hits);
         } catch {
-          fallbackNote = 'The selected AI service did not answer. Showing excerpts saved on this phone.';
+          // Graceful offline/retry fallback using saved per-call summaries (clean bullets, no raw transcript dump).
         }
       }
-      const fallback = hits.slice(0, 3).map((h, i) => `[${i + 1}] ${h.label}\n${h.text.slice(0, 260)}`).join('\n\n');
-      return replyTo(`${recapOverview ? recapOverview + '\n\n' : ''}${fallback}\n\n${fallbackNote}`, hits.slice(0, 3));
+      const summaryFallback = hits.map(h => {
+        const clean = h.text.replace(/^Summary:\s*/i, '').split('\n')[0].slice(0, 260);
+        return `• **${h.label}:** ${clean}`;
+      }).join('\n');
+      return replyTo(
+        `${recapOverview ? recapOverview + '\n\n' : ''}Saved call summaries:\n${summaryFallback}`,
+        hits,
+      );
     } catch (e: any) {
       if (!signal?.aborted && !scopedRequest.current?.signal.aborted) replyTo(`Error: ${e.message}`);
     } finally {
@@ -325,18 +313,13 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
       const text = (await transcribeQuestion(path, settings, controller.signal)).trim();
       if (controller.signal.aborted) return;
       if (!text) throw new Error('DOT did not hear a question. Try speaking closer to the microphone.');
-      const reply = await ask(text, controller.signal);
-      if (reply && !controller.signal.aborted) {
-        const duration = await speakAsDot(reply, settings, controller.signal);
-        if (duration > 0) await new Promise<void>(resolve => setTimeout(resolve, duration + 250));
-      }
+      await ask(text, controller.signal);
     } catch (error) {
       if (!controller.signal.aborted) Alert.alert('Voice question unavailable', (error as Error).message);
     } finally {
       if (path) await RNFS.unlink(path).catch(() => {});
       if (recording.current === controller) {
         recording.current = null;
-        await stopDotVoice();
         setMicState('idle');
       }
     }
@@ -351,18 +334,18 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
       const settings = await getSettings();
       if (!cloudEnabled || !canUseSpeech(settings)) throw new Error('Enable AI tools and check Call Config in Settings.');
       const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
-      permissionPrompt.current = true;
-      const result = await PermissionsAndroid.request(permission).finally(() => { permissionPrompt.current = false; });
-      if (result !== PermissionsAndroid.RESULTS.GRANTED) {
-        Alert.alert('Microphone access needed', 'Allow microphone access to ask DOT a question.', [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Open Settings', onPress: () => Linking.openSettings() },
-        ]);
-        return;
+      const alreadyGranted = await PermissionsAndroid.check(permission).catch(() => false);
+      if (!alreadyGranted) {
+        permissionPrompt.current = true;
+        const result = await PermissionsAndroid.request(permission).finally(() => { permissionPrompt.current = false; });
+        if (result !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert('Microphone access needed', 'Allow microphone access to ask DOT a question.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => Linking.openSettings() },
+          ]);
+          return;
+        }
       }
-      if (controller.signal.aborted) return;
-      voice.current?.abort();
-      await stopDotVoice();
       if (controller.signal.aborted) return;
       await CR.startVoiceQuestion();
       if (controller.signal.aborted) return;
@@ -401,21 +384,17 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
   };
 
   const begin = (conversation: boolean) => {
-    if (live && conversation) {
-      cancelMic();
-      setLive(false);
-      setMicState('idle');
+    if (micState === 'listening' && recording.current) {
+      if (live && conversation) {
+        cancelMic();
+        setLive(false);
+        setMicState('idle');
+      } else {
+        void finishTurn(recording.current, live);
+      }
       return;
     }
-    if (!conversation) {
-      Alert.alert('Record a voice question?', 'Your speech provider transcribes the audio. You can review or edit the words before asking DOT.', [
-        { text: 'Cancel', style: 'cancel' }, { text: 'Use microphone', onPress: () => { void startMic(false); } },
-      ]);
-      return;
-    }
-    Alert.alert('Start Live talk?', 'DOT transcribes voice on this phone. If cloud answers are enabled, Sarvam can receive the text for its answer.', [
-      { text: 'Cancel', style: 'cancel' }, { text: 'Start', onPress: () => { void startMic(true); } },
-    ]);
+    void startMic(conversation);
   };
 
   const canSend = !!draft.trim() && !busy && micState === 'idle';
@@ -478,21 +457,19 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
                         : { backgroundColor: p.surface, borderColor: p.line, borderWidth: StyleSheet.hairlineWidth, borderTopLeftRadius: radius.sm },
                     ]}
                   >
-                    <T v="body" selectable>
-                      {m.text}
-                    </T>
+                    {isUser ? (
+                      <T v="body" selectable>{m.text}</T>
+                    ) : (
+                      <RichAnswer text={m.text} />
+                    )}
                   </View>
-                  {!isUser ? (
-                    <Pressable accessibilityRole="button" disabled={micState !== 'idle'} onPress={() => speak(m.id, m.text)}
-                      style={({ pressed }) => [st.voiceAction, { backgroundColor: pressed ? p.surfaceAlt : p.bg }]}>
-                      {speaking === m.id ? <Square size={15} color={p.text} /> : <Volume2 size={16} color={p.text} />}
-                      <T v="label">{speaking === m.id ? 'Stop playback' : 'Read aloud'}</T>
-                    </Pressable>
-                  ) : null}
                   {m.sources && m.sources.length > 0 ? (
                     <View style={st.sourceRow}>
                       <T v="caption" color={p.sub} style={st.sourceTitle}>{selectedCall ? 'FROM THIS CALL' : 'SAVED CALLS'}</T>
-                      {m.sources.map((s, idx) => (
+                      {(selectedCall
+                        ? m.sources
+                        : m.sources.filter((s, i, arr) => arr.findIndex(x => x.callId === s.callId) === i)
+                      ).map((s, idx) => (
                         <Pressable
                           key={`${s.callId}-${idx}`}
                           accessibilityRole="button"
@@ -520,10 +497,7 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
 
           {busy ? (
             <View style={[st.bubbleWrap, st.left]}>
-              <View style={[st.bubble, { backgroundColor: p.surface, borderColor: p.line, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm }]}>
-                <ActivityIndicator size="small" color={p.primary} />
-                <T v="caption" color={p.sub}>{statusText}</T>
-              </View>
+              <ThinkingTicker statusText={statusText} />
             </View>
           ) : null}
         </ScrollView>
@@ -532,7 +506,7 @@ export default function AskScreen({ cloudEnabled, onBack, onOpenCall, onReminder
 
       <View style={[st.composerWrap, { backgroundColor: p.bg, paddingBottom: selectedCall ? space.xxl + space.md : metrics.dockInset }]}>
         {selectedCall && player.id === selectedCall.id && player.state === 'playing' ? (
-          <Pressable accessibilityRole="button" onPress={() => CR.playerStop().catch(() => {})} style={st.voiceAction}>
+          <Pressable accessibilityRole="button" onPress={() => { try { CR.playerStop(); } catch {} }} style={st.voiceAction}>
             <Square size={15} color={p.text} /><T v="label">Stop playback</T>
           </Pressable>
         ) : null}
