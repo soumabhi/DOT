@@ -55,7 +55,7 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
 
   const testOnPhone = async () => {
     setWorking(true);
-    setStatus({ text: 'Running Indic-Transcribe Flex INT8 on phone…' });
+    setStatus({ text: 'Running DOT speech model on phone…' });
     let path: string | undefined;
     try {
       const t0 = Date.now();
@@ -79,7 +79,7 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
     try {
       await Bodhan.downloadModel();
       setModelReady(true);
-      setStatus({ text: 'Indic-Transcribe Flex INT8 installed and ready on this phone.' });
+      setStatus({ text: 'DOT speech model installed and ready on this phone.' });
     } catch (error) {
       setStatus({ text: (error as Error).message, error: true });
     } finally {
@@ -109,8 +109,8 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
         <T v="heading">On-Phone Speech (₹0 offline)</T>
         <T v="caption" color={p.sub}>
           {modelReady === true
-            ? 'Indic-Transcribe Flex INT8 (1.71 GB) installed on this phone. Transcribes Hindi, Odia & English into English/Roman script with zero PC.'
-            : 'Model not installed yet. Push or download Indic-Transcribe Flex INT8 (1.71 GB) onto this phone.'}
+            ? 'On-phone speech model (1.71 GB) installed and ready. Transcribes Hindi, Odia & English into Roman script offline.'
+            : 'Speech model not installed yet. Download the offline model (1.71 GB) onto this phone.'}
         </T>
         <Segmented value={current.speechLanguage === 'auto' ? 'hi' : current.speechLanguage} options={[
           { value: 'hi', label: 'Hinglish (Roman)' },
@@ -122,7 +122,7 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
           { value: 'cloud', label: 'Gemini STT', disabled: !current.googleKey?.trim() },
         ]} onChange={sttMode => void persist({ sttMode })} />
         {modelReady === false ? (
-          <Button title="Download speech model (1.71 GB)" disabled={working} onPress={downloadSpeechModel} />
+          <Button title="Download model" disabled={working} onPress={downloadSpeechModel} />
         ) : null}
         <Button title="Test on-phone speech" kind="secondary" disabled={working || modelReady === false} onPress={testOnPhone} />
         <Button title="Clear old Shruti / Qwen models" kind="secondary" disabled={working} onPress={clearOld} />

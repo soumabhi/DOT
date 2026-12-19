@@ -42,7 +42,7 @@ export async function transcribeCall(
     }
   }
 
-  const engine = `Indic-Transcribe Flex (${lang} · ${mode})`;
+  const engine = `DOT Speech (${lang} · ${mode})`;
   const chunks = await Device.splitWav(wavPath, CHUNK_SECONDS);
   const segments: TranscriptSegment[] = [];
   try {
