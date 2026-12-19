@@ -30,11 +30,11 @@ Screenshots captured directly from DOT on a Realme phone and presented in Androi
 
 - **Standalone two-sided call recording.** Works without Shizuku or root using a built-in helper with one-tap setup, automatic recovery after stops/reboots, and banking-safe mode that hides Developer Options after starting.
 - **High-quality audio & smart call handling.** Records in Opus 64 kbps stereo by default (plus AAC, HE-AAC, AMR-WB, AMR-NB, and WAV), with automatic microphone fallback if uplink audio is silent, skip-ringing for outgoing calls, call-waiting selection, and optional spoken consent notices.
-- **Offline speech recognition in Hindi, Odia, Hinglish & English.** Automatically detects the spoken language and transcribes on-device with Shruti models, with optional Sarvam and Google cloud support.
-- **Minutes-style Summary & Transcript.** Review separate **Summary** and **Transcript** tabs with talk-time breakdowns, greeting-based speaker name suggestions, custom speaker naming, `Original` / `Roman Hinglish` / `Cleaned` views, and full-length 1-hour+ Hinglish recaps, decisions, action items, and clickable timestamps.
-- **Ask DOT by voice or text.** Search across past calls or ask questions about a specific call with grounded answers, transcript citations, and voice replies.
-- **Smart meeting reminders.** Detects dates and times from Hindi, Odia, Hinglish, and English phrases and schedules alerts on time, 2 minutes before, or 5 minutes before the meeting.
-- **Offline QR device activation.** Optional hardware-bound approval through the companion DOT Admin app so clients can be activated offline via QR scan.
+- **Offline speech recognition in Hindi, Odia, Hinglish & English.** Transcribes 100% on-device at zero API cost using **Indic-Transcribe Flex (INT8)** over ONNX Runtime (defaulting to Romanized Hinglish output with one-tap in-app model download, plus optional Gemini cloud transcription).
+- **Minutes-style Summary & Transcript.** Review separate **Summary** (Hinglish recap, key points, decisions, action items, open questions powered by Gemini `3.5-flash-lite` / `4-hydrogen`) and **Transcript** (monochrome speaker turns auto-labeled `You` vs contact name, clickable timestamps, search, export, model switcher, and transcript delete).
+- **Ask DOT & Ask this call.** One-tap mic listening or text input with crisp Hinglish bulleted answers, multi-day summary-first call memory, rolling conversation context, and clickable call/timestamp sources.
+- **Smart meeting reminders.** Automatically schedules follow-up reminders from call notes (5 minutes early for meetings) and supports natural Hindi, Odia, Hinglish, and English reminder/alarm commands.
+- **Built-in 5-call client gate.** First 5 recorded phone calls work seamlessly out of the box; unlimited call recording unlocks natively via **Settings → Code** (SHA-256 verified).
 
 Call recording depends on the Android device and recorder helper setup (Wi-Fi is needed briefly during initial setup and after a reboot to start the helper, while recording itself works offline). Voice notes use the microphone directly.
 
