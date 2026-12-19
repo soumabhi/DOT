@@ -350,23 +350,23 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
               autoCapitalize="characters"
             />
             <Input
-              value={teamSettings.teamDeviceId}
-              onChangeText={v => {
-                const next = { ...teamSettings, teamDeviceId: v };
-                setTeamSettings(next);
-                void saveSettings({ teamDeviceId: v });
-              }}
-              placeholder="Device ID (e.g. DEV-01)"
-              autoCapitalize="characters"
-            />
-            <Input
               value={teamSettings.teamAgentName}
               onChangeText={v => {
                 const next = { ...teamSettings, teamAgentName: v };
                 setTeamSettings(next);
                 void saveSettings({ teamAgentName: v });
               }}
-              placeholder="Agent name (e.g. Rahul)"
+              placeholder="Your name (e.g. Abhishek)"
+            />
+            <Input
+              value={teamSettings.teamDeviceId}
+              onChangeText={v => {
+                const next = { ...teamSettings, teamDeviceId: v };
+                setTeamSettings(next);
+                void saveSettings({ teamDeviceId: v });
+              }}
+              placeholder={access?.deviceCode ? `Device ID (auto: ${access.deviceCode})` : 'Device ID (optional)'}
+              autoCapitalize="characters"
             />
             {teamStatus ? <T v="caption" color={p.sub}>{teamStatus}</T> : null}
             <Button
@@ -383,10 +383,13 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
                     return;
                   }
                   if (!isTeamReady(full)) {
-                    setTeamStatus('Fill Company code, Device ID, and Agent name.');
+                    setTeamStatus('Enter Company code and Your name.');
                     return;
                   }
                   const res = await syncAllToTeam(full);
+                  await syncServerAccess(full).catch(() => {});
+                  const updated = await CR.accessStatus().catch(() => null);
+                  if (updated) setAccess(updated);
                   setTeamStatus(`Synced ${res.synced} calls${res.failed ? ` (${res.failed} queued)` : ''}.`);
                 } catch (e: any) {
                   setTeamStatus(e?.message ?? 'Sync failed');

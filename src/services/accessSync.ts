@@ -46,6 +46,7 @@ export async function syncServerAccess(settingsArg?: Settings): Promise<AccessSy
   }
 
   if (isTeamReady(s)) {
+    const effectiveDeviceId = (s.teamDeviceId.trim() || deviceCode).toUpperCase();
     const res = await fetch(`${url}/rest/v1/rpc/dot_device_sync`, {
       method: 'POST',
       headers: {
@@ -55,7 +56,7 @@ export async function syncServerAccess(settingsArg?: Settings): Promise<AccessSy
       },
       body: JSON.stringify({
         p_company_code: s.teamCompanyCode.trim().toUpperCase(),
-        p_device_id: s.teamDeviceId.trim().toUpperCase(),
+        p_device_id: effectiveDeviceId,
         p_hw_id: hwId,
         p_agent_name: s.teamAgentName.trim(),
         p_call: null,

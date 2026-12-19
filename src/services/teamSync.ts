@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CENTRAL_SUPABASE_ANON_KEY, CENTRAL_SUPABASE_URL } from '../config/cloud';
+import { CR } from '../native/CallRecorder';
 import { listCalls, saveSettings, type CallRecord, type Settings } from './storage';
 
 const QUEUE_KEY = 'dot.teamSyncQueue.v1';
@@ -21,7 +22,6 @@ export function isTeamReady(s: Settings): boolean {
     !!url &&
     !!key &&
     !!s.teamCompanyCode.trim() &&
-    !!s.teamDeviceId.trim() &&
     !!s.teamAgentName.trim()
   );
 }
@@ -85,6 +85,15 @@ function buildCallJson(call: CallRecord) {
 async function rpcSync(s: Settings, call: CallRecord | null): Promise<void> {
   const { url, key } = resolveCloud(s);
   const hwId = await ensureHwId(s);
+  let deviceId = s.teamDeviceId.trim().toUpperCase();
+  if (!deviceId) {
+    const acc = await CR.accessStatus().catch(() => null);
+    deviceId = (acc?.deviceCode || '').trim().toUpperCase();
+    if (deviceId) {
+      s.teamDeviceId = deviceId;
+      await saveSettings({ teamDeviceId: deviceId }).catch(() => {});
+    }
+  }
   const res = await fetch(`${url}/rest/v1/rpc/dot_device_sync`, {
     method: 'POST',
     headers: {
@@ -94,7 +103,7 @@ async function rpcSync(s: Settings, call: CallRecord | null): Promise<void> {
     },
     body: JSON.stringify({
       p_company_code: s.teamCompanyCode.trim().toUpperCase(),
-      p_device_id: s.teamDeviceId.trim().toUpperCase(),
+      p_device_id: deviceId,
       p_hw_id: hwId,
       p_agent_name: s.teamAgentName.trim(),
       p_call: call ? buildCallJson(call) : null,
