@@ -128,8 +128,27 @@ export const CR = {
   stopHelper: (): Promise<boolean> => N.stopHelper(),
   setDeveloper: (on: boolean): Promise<boolean> => N.setDeveloper(on),
   setHideDeveloper: (on: boolean): Promise<boolean> => N.setHideDeveloper(on),
-  accessStatus: () => (N?.accessStatus ? j<{ unlocked: boolean }>(N.accessStatus()) : Promise.resolve({ unlocked: false })),
-  unlockAccess: (code: string): Promise<boolean> => (N?.unlockAccess ? N.unlockAccess(code) : Promise.resolve(false)),
+  accessStatus: () => (N?.accessStatus
+    ? j<{
+        unlocked: boolean;
+        remainingCalls?: number;
+        trialLimit?: number;
+        deviceCode?: string;
+        hwId?: string;
+        trialCount?: number;
+        expiresAt?: number;
+      }>(N.accessStatus())
+    : Promise.resolve<{
+        unlocked: boolean;
+        remainingCalls?: number;
+        trialLimit?: number;
+        deviceCode?: string;
+        hwId?: string;
+        trialCount?: number;
+        expiresAt?: number;
+      }>({ unlocked: false })),
+  setServerAccess: (unlocked: boolean, expiresAtMs = 0): Promise<boolean> =>
+    N?.setServerAccess ? N.setServerAccess(unlocked, expiresAtMs) : Promise.resolve(false),
   openScreen: (name: 'accessibility' | 'developer' | 'wifi' | 'about') => N.openScreen(name),
   oneTapSetup: () => j<{ step: string; ok: boolean; output: string }[]>(N.oneTapSetup()),
   shellExec: (cmd: string): Promise<string> => N.shellExec(cmd),

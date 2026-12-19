@@ -229,11 +229,20 @@ class CallRecorderModule(private val ctx: ReactApplicationContext) :
     }
 
     @ReactMethod fun accessStatus(promise: Promise) = bg(promise) {
-        JSONObject().put("unlocked", AccessGate.isUnlocked(ctx)).toString()
+        JSONObject()
+            .put("unlocked", AccessGate.isUnlocked(ctx))
+            .put("remainingCalls", AccessGate.remainingCalls(ctx))
+            .put("trialLimit", AccessGate.FREE_CALL_LIMIT)
+            .put("deviceCode", AccessGate.getDeviceCode(ctx))
+            .put("hwId", AccessGate.getHwId(ctx))
+            .put("trialCount", AccessGate.recordedCount(ctx))
+            .put("expiresAt", AccessGate.serverExpiresAt(ctx))
+            .toString()
     }
 
-    @ReactMethod fun unlockAccess(code: String, promise: Promise) = bg(promise) {
-        AccessGate.unlock(ctx, code)
+    @ReactMethod fun setServerAccess(unlocked: Boolean, expiresAtMs: Double, promise: Promise) = bg(promise) {
+        AccessGate.setServerAccess(ctx, unlocked, expiresAtMs.toLong())
+        true
     }
 
     @ReactMethod fun openScreen(name: String) {

@@ -31,6 +31,7 @@ import { metrics, space, useTheme } from '../ui/theme';
 import { useUi } from '../ui/prefs';
 import { getSettings, saveSettings, type Settings } from '../services/storage';
 import { hasBakedCloud, isTeamReady, syncAllToTeam } from '../services/teamSync';
+import { syncServerAccess } from '../services/accessSync';
 
 type PickerKey = null | 'capture' | 'codec' | 'bitrate' | 'rate' | 'gainYou' | 'gainCaller' | 'delay' | 'min' | 'name' | 'purge' | 'skipContacts';
 
@@ -64,9 +65,9 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
   const [log, setLog] = useState<Awaited<ReturnType<typeof CR.consentLog>> | null>(null);
   const [answerLanguage, setAnswerLanguage] = useState<Settings['answerLanguage'] | null>(null);
   const [savingLanguage, setSavingLanguage] = useState(false);
-  const [accessUnlocked, setAccessUnlocked] = useState(false);
-  const [accessCode, setAccessCode] = useState('');
-  const [accessError, setAccessError] = useState('');
+  const [access, setAccess] = useState<Awaited<ReturnType<typeof CR.accessStatus>> | null>(null);
+  const [checkingAccess, setCheckingAccess] = useState(false);
+  const [accessMsg, setAccessMsg] = useState('');
   const [teamSettings, setTeamSettings] = useState<Pick<Settings, 'teamMode' | 'teamSupabaseUrl' | 'teamSupabaseKey' | 'teamCompanyCode' | 'teamDeviceId' | 'teamAgentName'> | null>(null);
   const [teamSyncing, setTeamSyncing] = useState(false);
   const [teamStatus, setTeamStatus] = useState('');
@@ -74,7 +75,7 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
   useEffect(() => {
     CR.getConfig().then(setCfg);
     CR.codecs().then(setCodecs);
-    CR.accessStatus().then(s => setAccessUnlocked(!!s.unlocked)).catch(() => {});
+    CR.accessStatus().then(setAccess).catch(() => {});
     getSettings().then(settings => {
       setAnswerLanguage(settings.answerLanguage);
       setTeamSettings({
@@ -319,7 +320,7 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
 
       <Section
         title="Team Sync"
-        footer="Individual runs 100% standalone. Team mode sends lightweight call summaries (~10 KB text, zero audio) to your Boss Dashboard."
+        footer="Individual runs 100% standalone. Team mode sends lightweight call summaries (~10 KB text, zero audio) to your DOT workspace."
       >
         <View style={styles.field}>
           <T v="label">Mode</T>
@@ -369,7 +370,7 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
             />
             {teamStatus ? <T v="caption" color={p.sub}>{teamStatus}</T> : null}
             <Button
-              title={teamSyncing ? 'Syncing…' : 'Sync calls to Boss Dashboard'}
+              title={teamSyncing ? 'Syncing…' : 'Sync calls to DOT'}
               kind="secondary"
               disabled={teamSyncing}
               onPress={async () => {
@@ -398,40 +399,59 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
         ) : null}
       </Section>
 
-      <Section title="Code">
-        {accessUnlocked ? (
-          <View style={styles.field}>
-            <T v="label" color={p.ok}>Unlocked</T>
-          </View>
-        ) : (
-          <View style={styles.field}>
-            <Input
-              value={accessCode}
-              onChangeText={t => { setAccessCode(t); if (accessError) setAccessError(''); }}
-              placeholder="Enter code"
-              accessibilityLabel="Access code"
-              secureTextEntry
-              keyboardType="number-pad"
-              maxLength={16}
-            />
-            {accessError ? <T v="caption" color={p.rec}>{accessError}</T> : null}
-            <Button
-              title="Unlock"
-              kind="secondary"
-              disabled={!accessCode.trim()}
-              onPress={async () => {
-                const ok = await CR.unlockAccess(accessCode.trim()).catch(() => false);
-                if (ok) {
-                  setAccessUnlocked(true);
-                  setAccessCode('');
-                  setAccessError('');
-                } else {
-                  setAccessError('Invalid code');
-                }
-              }}
-            />
-          </View>
-        )}
+      <Section title="Recording access">
+        <View style={styles.field}>
+          {access?.deviceCode ? (
+            <T v="caption" color={p.faint} selectable>Device ID: {access.deviceCode}</T>
+          ) : null}
+          {access?.unlocked ? (
+            <>
+              <T v="label" color={p.ok}>Recording enabled</T>
+              {access.expiresAt && access.expiresAt > 0 ? (
+                <T v="caption" color={p.faint}>Active until {new Date(access.expiresAt).toLocaleDateString()}</T>
+              ) : null}
+            </>
+          ) : access?.remainingCalls != null ? (
+            <>
+              <T v="label">{access.remainingCalls > 0 ? `${access.remainingCalls} of ${access.trialLimit} trial calls remaining` : 'Trial limit reached'}</T>
+              <T v="caption" color={p.faint}>
+                {access.remainingCalls > 0 ? 'The trial limit applies to new phone call recordings.' : 'Share your Device ID with your admin, then tap Check activation.'}
+              </T>
+            </>
+          ) : <T v="caption" color={p.faint}>Recording access status is unavailable on this build.</T>}
+          <Button
+            title={checkingAccess ? 'Checking...' : 'Check activation'}
+            kind="ghost"
+            disabled={checkingAccess}
+            onPress={async () => {
+              setCheckingAccess(true);
+              setAccessMsg('');
+              try {
+                const res = await syncServerAccess();
+                const updated = await CR.accessStatus();
+                setAccess(updated);
+                setAccessMsg(
+                  res.unlocked
+                    ? res.expiresAt
+                      ? `Active until ${new Date(res.expiresAt).toLocaleDateString()}`
+                      : 'Recording enabled'
+                    : res.status === 'paused'
+                    ? 'Paused by admin'
+                    : res.status === 'expired'
+                    ? 'Activation expired'
+                    : res.status === 'revoked'
+                    ? 'Device revoked by admin'
+                    : 'Pending approval in Super Admin',
+                );
+              } catch (e) {
+                setAccessMsg(e instanceof Error ? e.message : 'Check failed');
+              } finally {
+                setCheckingAccess(false);
+              }
+            }}
+          />
+          {accessMsg ? <T v="caption" color={p.faint}>{accessMsg}</T> : null}
+        </View>
       </Section>
 
       <T v="caption" color={p.faint} style={{ textAlign: 'center', marginTop: space.md }}>Call Recorder · v1.0</T>

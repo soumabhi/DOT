@@ -1,4 +1,5 @@
 import { removeRecordings } from './src/services/removeRecordings';
+import { syncServerAccess } from './src/services/accessSync';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -162,6 +163,7 @@ function Main() {
       CR.live().then(live => { if (live) setShowWelcome(false); }),
     ]).then(() => setLaunchReady(true));
     listCalls().then(cs => cs.filter(c => c.status === 'processing').forEach(c => processCall(c.id).catch(() => {}))).catch(() => {});
+    syncServerAccess().catch(() => {});
     const offPrompt = onEvent('promptChanged', () => checkPrompts());
     const offLaunch = onEvent('recordingNotificationOpened', () => openFromNotification().catch(() => {}));
     const sub = AppState.addEventListener('change', s => {
@@ -169,6 +171,7 @@ function Main() {
         refreshStatus();
         checkPrompts();
         openFromNotification().catch(() => {});
+        syncServerAccess().catch(() => {});
       }
     });
     const t = setInterval(refreshStatus, 5000);
