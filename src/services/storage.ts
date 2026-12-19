@@ -192,10 +192,16 @@ export async function getSettings(): Promise<Settings> {
   return settings;
 }
 
-export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
-  const next = { ...(await getSettings()), ...patch };
-  await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-  return next;
+let settingsWriteQueue: Promise<unknown> = Promise.resolve();
+
+export function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  const job = settingsWriteQueue.then(async () => {
+    const next = { ...(await getSettings()), ...patch };
+    await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    return next;
+  });
+  settingsWriteQueue = job.catch(() => {});
+  return job;
 }
 
 // ------------------------------------------------------------ Consent log
