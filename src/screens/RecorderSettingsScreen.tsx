@@ -367,31 +367,6 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
               }}
               placeholder="Agent name (e.g. Rahul)"
             />
-            {!hasBakedCloud() ? (
-              <>
-                <Input
-                  value={teamSettings.teamSupabaseUrl}
-                  onChangeText={v => {
-                    const next = { ...teamSettings, teamSupabaseUrl: v };
-                    setTeamSettings(next);
-                    void saveSettings({ teamSupabaseUrl: v });
-                  }}
-                  placeholder="Central Supabase URL"
-                  autoCapitalize="none"
-                />
-                <Input
-                  value={teamSettings.teamSupabaseKey}
-                  onChangeText={v => {
-                    const next = { ...teamSettings, teamSupabaseKey: v };
-                    setTeamSettings(next);
-                    void saveSettings({ teamSupabaseKey: v });
-                  }}
-                  placeholder="Central Supabase Key"
-                  secureTextEntry
-                  autoCapitalize="none"
-                />
-              </>
-            ) : null}
             {teamStatus ? <T v="caption" color={p.sub}>{teamStatus}</T> : null}
             <Button
               title={teamSyncing ? 'Syncing…' : 'Sync calls to Boss Dashboard'}
@@ -402,8 +377,12 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
                 setTeamStatus('');
                 try {
                   const full = await getSettings();
+                  if (!hasBakedCloud()) {
+                    setTeamStatus('Team cloud is not configured in this build.');
+                    return;
+                  }
                   if (!isTeamReady(full)) {
-                    setTeamStatus('Fill Company code, Agent name, Supabase URL, and Anon Key.');
+                    setTeamStatus('Fill Company code, Device ID, and Agent name.');
                     return;
                   }
                   const res = await syncAllToTeam(full);
