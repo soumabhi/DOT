@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { ArrowLeft, ChevronDown, ChevronUp, KeyRound } from 'lucide-react-native';
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import { chatWithGoogle } from '../services/googleAi';
+import { chatWithGoogle, GEMINI_MODEL_LABELS } from '../services/googleAi';
 import { transcribeWithBodhan } from '../services/transcribe';
 import { Bodhan, onBodhanDownloadProgress } from '../native/Bodhan';
 import { Device } from '../native/Device';
@@ -45,7 +45,7 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
       await chatWithGoogle(key, [{ role: 'user', content: 'Reply with OK.' }], 64, undefined, false, current.googleModel);
       await persist({ googleKey: key, aiEngine: 'google', cloudSummary: true });
       setGoogleOpen(false);
-      setStatus({ text: `${current.googleModel === 'gemini-4-hydrogen' ? 'Gemini 4 Hydrogen' : 'Gemini 3.5 Flash-Lite'} verified and enabled.` });
+      setStatus({ text: `${GEMINI_MODEL_LABELS[current.googleModel]} verified and enabled.` });
     } catch (e) {
       setStatus({ text: e instanceof Error ? e.message : 'Gemini check failed.', error: true });
     } finally {
@@ -134,6 +134,7 @@ export default function ModelsScreen({ onBack }: { onBack: () => void }) {
         <Segmented value={current.googleModel} options={[
           { value: 'gemini-3.5-flash-lite', label: '3.5 Flash-Lite' },
           { value: 'gemini-4-hydrogen', label: '4 Hydrogen' },
+          { value: 'gemini-helium', label: 'Helium' },
         ]} onChange={googleModel => void persist({ googleModel })} />
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: googleOpen }}
           style={[styles.connection, { backgroundColor: p.surfaceAlt }]}

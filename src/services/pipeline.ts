@@ -1,6 +1,7 @@
 import { getCall, getSettings, saveCall, type CallRecord } from './storage';
 import { summarize } from './summarize';
 import { transcribeCall } from './transcribe';
+import { GEMINI_MODEL_LABELS } from './googleAi';
 import { summarizeCall } from './llm';
 import { CR, type Recording } from '../native/CallRecorder';
 import * as RNFS from '@dr.pogodin/react-native-fs';
@@ -189,7 +190,7 @@ async function writeNotes(call: CallRecord, settings: Awaited<ReturnType<typeof 
     summary: summarize(transcript),
     summaryText: ai.summary,
     ...(alignedTurns?.length ? { segments: alignedTurns, speakerNames } : {}),
-    summaryEngine: settings.googleModel === 'gemini-4-hydrogen' ? 'Gemini 4 Hydrogen' : 'Gemini 3.5 Flash-Lite',
+    summaryEngine: GEMINI_MODEL_LABELS[settings.googleModel] ?? 'Gemini 3.5 Flash-Lite',
   });
   void syncCallDigest();
   void maybeAutoScheduleReminder(current, ai.followUp);
@@ -307,7 +308,7 @@ async function runPipeline(callId: string): Promise<void> {
           title: ai.title && ai.title !== 'unknown' ? ai.title : call.title,
           summaryText: ai.summary,
           ...(ai.turns?.length ? { segments: ai.turns, speakerNames } : {}),
-          summaryEngine: settings.googleModel === 'gemini-4-hydrogen' ? 'Gemini 4 Hydrogen' : 'Gemini 3.5 Flash-Lite',
+          summaryEngine: GEMINI_MODEL_LABELS[settings.googleModel] ?? 'Gemini 3.5 Flash-Lite',
         });
         void maybeAutoScheduleReminder(call, ai.followUp);
       } catch (e: any) {

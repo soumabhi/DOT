@@ -40,7 +40,7 @@ export type SttMode = 'device' | 'cloud' | 'auto';
 export type Settings = {
   sarvamKey: string;
   googleKey: string;
-  googleModel: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+  googleModel: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen' | 'gemini-helium';
   openVinoUrl: string;
   callAnswerEngine: 'selected' | 'google';
   aiWorkflow: 'split' | 'single';

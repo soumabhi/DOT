@@ -1,6 +1,12 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 
-export type GeminiModel = 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+export type GeminiModel = 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen' | 'gemini-helium';
+
+export const GEMINI_MODEL_LABELS: Record<GeminiModel, string> = {
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+  'gemini-helium': 'Gemini Helium',
+};
 
 const DEFAULT_MODEL: GeminiModel = 'gemini-3.5-flash-lite';
 const TRANSCRIBE_MODEL = 'gemini-transcribe-1';
@@ -55,12 +61,14 @@ export async function chatWithGoogle(
   };
   if (sys) body.systemInstruction = { parts: [{ text: sys }] };
 
-  const fallbacks = [
+  const fallbacks = [...new Set<string>([
     model,
-    model === 'gemini-3.5-flash-lite' ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite',
+    'gemini-helium',
+    'gemini-4-hydrogen',
+    'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
     'gemini-3.6-flash',
-  ];
+  ])];
   let lastErr: Error | null = null;
   for (let i = 0; i < fallbacks.length; i++) {
     const candidate = fallbacks[i];
@@ -93,7 +101,7 @@ export async function chatWithGoogle(
       return text;
     }
     lastErr = await failure(res);
-    if (res.status !== 503 && res.status !== 429 && res.status !== 500) throw lastErr;
+    if (res.status !== 503 && res.status !== 429 && res.status !== 500 && res.status !== 404) throw lastErr;
     if (signal?.aborted) throw lastErr;
     await new Promise<void>(r => setTimeout(r, 800));
   }
