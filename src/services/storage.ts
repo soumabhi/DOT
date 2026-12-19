@@ -63,7 +63,9 @@ export type Settings = {
   teamSupabaseUrl: string;
   teamSupabaseKey: string;
   teamCompanyCode: string;
+  teamDeviceId: string;
   teamAgentName: string;
+  teamHwId: string;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -91,7 +93,9 @@ export const DEFAULT_SETTINGS: Settings = {
   teamSupabaseUrl: '',
   teamSupabaseKey: '',
   teamCompanyCode: '',
+  teamDeviceId: '',
   teamAgentName: '',
+  teamHwId: '',
 };
 
 const CALLS_KEY = 'calls.v1';

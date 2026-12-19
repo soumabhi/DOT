@@ -30,7 +30,7 @@ import { Button, Chip, Header, Input, PickerSheet, Row, Screen, Section, Segment
 import { metrics, space, useTheme } from '../ui/theme';
 import { useUi } from '../ui/prefs';
 import { getSettings, saveSettings, type Settings } from '../services/storage';
-import { isTeamReady, syncAllToTeam } from '../services/teamSync';
+import { hasBakedCloud, isTeamReady, syncAllToTeam } from '../services/teamSync';
 
 type PickerKey = null | 'capture' | 'codec' | 'bitrate' | 'rate' | 'gainYou' | 'gainCaller' | 'delay' | 'min' | 'name' | 'purge' | 'skipContacts';
 
@@ -67,7 +67,7 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
   const [accessUnlocked, setAccessUnlocked] = useState(false);
   const [accessCode, setAccessCode] = useState('');
   const [accessError, setAccessError] = useState('');
-  const [teamSettings, setTeamSettings] = useState<Pick<Settings, 'teamMode' | 'teamSupabaseUrl' | 'teamSupabaseKey' | 'teamCompanyCode' | 'teamAgentName'> | null>(null);
+  const [teamSettings, setTeamSettings] = useState<Pick<Settings, 'teamMode' | 'teamSupabaseUrl' | 'teamSupabaseKey' | 'teamCompanyCode' | 'teamDeviceId' | 'teamAgentName'> | null>(null);
   const [teamSyncing, setTeamSyncing] = useState(false);
   const [teamStatus, setTeamStatus] = useState('');
 
@@ -82,6 +82,7 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
         teamSupabaseUrl: settings.teamSupabaseUrl,
         teamSupabaseKey: settings.teamSupabaseKey,
         teamCompanyCode: settings.teamCompanyCode,
+        teamDeviceId: settings.teamDeviceId,
         teamAgentName: settings.teamAgentName,
       });
     }).catch(() => {});
@@ -329,7 +330,7 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
               { value: 'team', label: 'Team (Boss Sync)' },
             ]}
             onChange={async mode => {
-              const next = { ...(teamSettings ?? { teamSupabaseUrl: '', teamSupabaseKey: '', teamCompanyCode: '', teamAgentName: '' }), teamMode: mode };
+              const next = { ...(teamSettings ?? { teamSupabaseUrl: '', teamSupabaseKey: '', teamCompanyCode: '', teamDeviceId: '', teamAgentName: '' }), teamMode: mode };
               setTeamSettings(next);
               await saveSettings({ teamMode: mode }).catch(() => {});
             }}
@@ -348,6 +349,16 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
               autoCapitalize="characters"
             />
             <Input
+              value={teamSettings.teamDeviceId}
+              onChangeText={v => {
+                const next = { ...teamSettings, teamDeviceId: v };
+                setTeamSettings(next);
+                void saveSettings({ teamDeviceId: v });
+              }}
+              placeholder="Device ID (e.g. DEV-01)"
+              autoCapitalize="characters"
+            />
+            <Input
               value={teamSettings.teamAgentName}
               onChangeText={v => {
                 const next = { ...teamSettings, teamAgentName: v };
@@ -356,27 +367,31 @@ export default function RecorderSettingsScreen({ onOpenModels }: { onOpenModels:
               }}
               placeholder="Agent name (e.g. Rahul)"
             />
-            <Input
-              value={teamSettings.teamSupabaseUrl}
-              onChangeText={v => {
-                const next = { ...teamSettings, teamSupabaseUrl: v };
-                setTeamSettings(next);
-                void saveSettings({ teamSupabaseUrl: v });
-              }}
-              placeholder="Supabase Project URL"
-              autoCapitalize="none"
-            />
-            <Input
-              value={teamSettings.teamSupabaseKey}
-              onChangeText={v => {
-                const next = { ...teamSettings, teamSupabaseKey: v };
-                setTeamSettings(next);
-                void saveSettings({ teamSupabaseKey: v });
-              }}
-              placeholder="Supabase Anon Key"
-              secureTextEntry
-              autoCapitalize="none"
-            />
+            {!hasBakedCloud() ? (
+              <>
+                <Input
+                  value={teamSettings.teamSupabaseUrl}
+                  onChangeText={v => {
+                    const next = { ...teamSettings, teamSupabaseUrl: v };
+                    setTeamSettings(next);
+                    void saveSettings({ teamSupabaseUrl: v });
+                  }}
+                  placeholder="Central Supabase URL"
+                  autoCapitalize="none"
+                />
+                <Input
+                  value={teamSettings.teamSupabaseKey}
+                  onChangeText={v => {
+                    const next = { ...teamSettings, teamSupabaseKey: v };
+                    setTeamSettings(next);
+                    void saveSettings({ teamSupabaseKey: v });
+                  }}
+                  placeholder="Central Supabase Key"
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+              </>
+            ) : null}
             {teamStatus ? <T v="caption" color={p.sub}>{teamStatus}</T> : null}
             <Button
               title={teamSyncing ? 'Syncing…' : 'Sync calls to Boss Dashboard'}
