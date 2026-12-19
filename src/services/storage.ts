@@ -66,6 +66,7 @@ export type Settings = {
   teamDeviceId: string;
   teamAgentName: string;
   teamHwId: string;
+  termsAcceptedAt: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -96,6 +97,7 @@ export const DEFAULT_SETTINGS: Settings = {
   teamDeviceId: '',
   teamAgentName: '',
   teamHwId: '',
+  termsAcceptedAt: 0,
 };
 
 const CALLS_KEY = 'calls.v1';

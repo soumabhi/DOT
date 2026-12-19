@@ -13,8 +13,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.facebook.react.bridge.Promise
@@ -32,7 +37,7 @@ private const val FIRE = "dot.reminder.FIRE"
 private const val BACKUP = "dot.reminder.BACKUP"
 private const val SNOOZE = "dot.reminder.SNOOZE"
 private const val DONE = "dot.reminder.DONE"
-private const val CHANNEL = "dot_reminders"
+private const val CHANNEL = "dot_reminder_alarms_v2"
 
 private class ReminderStore(context: Context) : SQLiteOpenHelper(context, "dot_reminders.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
@@ -133,28 +138,64 @@ private object Alerts {
     fun show(ctx: Context, item: JSONObject): Boolean {
         val manager = ctx.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "DOT reminders", NotificationManager.IMPORTANCE_HIGH))
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val ch = NotificationChannel(CHANNEL, "DOT reminder alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Alarms, pop-ups, and vibration for scheduled DOT reminders"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 700, 300, 700, 300, 700)
+                setSound(alarmUri, attrs)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(ch)
         }
         if (!available(ctx)) return false
         val id = item.getString("id")
-        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java).apply {
+        val open = PendingIntent.getActivity(ctx, id.hashCode(), Intent(ctx, MainActivity::class.java).apply {
             data = Uri.Builder().scheme("dot-reminder").authority("open").appendPath(id).build()
             putExtra(MainActivity.EXTRA_OPEN_REMINDERS, true)
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val publicVersion = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_record).setContentTitle("DOT reminder").build()
         val notification = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_record)
-            .setContentTitle("DOT reminder")
+            .setContentTitle("DOT Reminder")
             .setContentText(item.getString("title"))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(item.getString("title")))
             .setContentIntent(open)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setFullScreenIntent(open, true)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setSound(alarmUri)
+            .setVibrate(longArrayOf(0, 700, 300, 700, 300, 700))
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setPublicVersion(publicVersion)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
             .addAction(0, "Snooze 10 min", action(ctx, id, SNOOZE))
             .addAction(0, "Done", action(ctx, id, DONE))
+        try {
+            val vib = if (Build.VERSION.SDK_INT >= 31) {
+                ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vib != null && vib.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 250, 600), -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(longArrayOf(0, 600, 250, 600), -1)
+                }
+            }
+        } catch (_: Throwable) {}
         return try {
             manager.notify(id, 1, notification.build())
             true

@@ -38,7 +38,7 @@ data class RecorderConfig(
     val vibrateOnStart: Boolean = false,
     // Calls
     val skipRinging: Boolean = true,
-    val consentNotice: Boolean = false,
+    val consentNotice: Boolean = true,
     val consentLanguage: String = "hi-IN",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {

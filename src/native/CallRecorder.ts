@@ -149,6 +149,8 @@ export const CR = {
       }>({ unlocked: false })),
   setServerAccess: (unlocked: boolean, expiresAtMs = 0): Promise<boolean> =>
     N?.setServerAccess ? N.setServerAccess(unlocked, expiresAtMs) : Promise.resolve(false),
+  encryptE2EE: (publicKeyBase64: string, plaintext: string) =>
+    j<{ wrappedKey: string; iv: string; ct: string }>(N.encryptE2EE(publicKeyBase64, plaintext)),
   openScreen: (name: 'accessibility' | 'developer' | 'wifi' | 'about') => N.openScreen(name),
   oneTapSetup: () => j<{ step: string; ok: boolean; output: string }[]>(N.oneTapSetup()),
   shellExec: (cmd: string): Promise<string> => N.shellExec(cmd),

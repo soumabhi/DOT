@@ -1,5 +1,7 @@
 import { removeRecordings } from './src/services/removeRecordings';
 import { syncServerAccess } from './src/services/accessSync';
+import { saveSettings } from './src/services/storage';
+import { TermsModal } from './src/ui/TermsModal';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -432,9 +434,15 @@ export default function App() {
     }
   };
 
+  const [termsAccepted, setTermsAccepted] = useState<boolean | null>(null);
+
   useEffect(() => {
-    loadUi().then(v => {
+    Promise.all([
+      loadUi(),
+      getSettings().catch(() => null),
+    ]).then(([v, s]) => {
       setPrefs(v);
+      setTermsAccepted(s ? (s.termsAcceptedAt ?? 0) > 0 : false);
       setLoaded(true);
     });
   }, []);
@@ -455,6 +463,13 @@ export default function App() {
           <StatusBar barStyle={palette.dark ? 'light-content' : 'dark-content'} backgroundColor={palette.bg} />
           <SafeAreaView style={[styles.fill, { backgroundColor: palette.bg }]} edges={['top', 'bottom', 'left', 'right']}>
             {loaded && (!prefs.appLock || unlocked) ? <Main /> : null}
+            <TermsModal
+              visible={loaded && termsAccepted === false && (!prefs.appLock || unlocked)}
+              onAccept={() => {
+                setTermsAccepted(true);
+                void saveSettings({ termsAcceptedAt: Date.now() });
+              }}
+            />
             {loaded && prefs.appLock && !unlocked ? (
               <View style={[styles.fill, styles.center, styles.locked]}>
                 <T v="heading">DOT is locked</T>

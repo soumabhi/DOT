@@ -245,6 +245,36 @@ class CallRecorderModule(private val ctx: ReactApplicationContext) :
         true
     }
 
+    @ReactMethod fun encryptE2EE(publicKeyBase64: String, plaintext: String, promise: Promise) = bg(promise) {
+        val keyBytes = android.util.Base64.decode(publicKeyBase64.trim(), android.util.Base64.DEFAULT)
+        val pubKey = java.security.KeyFactory.getInstance("RSA")
+            .generatePublic(java.security.spec.X509EncodedKeySpec(keyBytes))
+        val aesGen = javax.crypto.KeyGenerator.getInstance("AES")
+        aesGen.init(256)
+        val aesKey = aesGen.generateKey()
+        val iv = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+        val aesCipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        aesCipher.init(javax.crypto.Cipher.ENCRYPT_MODE, aesKey, javax.crypto.spec.GCMParameterSpec(128, iv))
+        val ct = aesCipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val rsaCipher = javax.crypto.Cipher.getInstance("RSA/ECB/OAEPPadding")
+        rsaCipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            pubKey,
+            javax.crypto.spec.OAEPParameterSpec(
+                "SHA-256",
+                "MGF1",
+                java.security.spec.MGF1ParameterSpec.SHA256,
+                javax.crypto.spec.PSource.PSpecified.DEFAULT,
+            ),
+        )
+        val wrappedKey = rsaCipher.doFinal(aesKey.encoded)
+        JSONObject()
+            .put("wrappedKey", android.util.Base64.encodeToString(wrappedKey, android.util.Base64.NO_WRAP))
+            .put("iv", android.util.Base64.encodeToString(iv, android.util.Base64.NO_WRAP))
+            .put("ct", android.util.Base64.encodeToString(ct, android.util.Base64.NO_WRAP))
+            .toString()
+    }
+
     @ReactMethod fun openScreen(name: String) {
         HelperManager.open(ctx, when (name) {
             "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS

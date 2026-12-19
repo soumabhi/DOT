@@ -4,6 +4,7 @@ import { CR } from '../native/CallRecorder';
 import { listCalls, saveSettings, type CallRecord, type Settings } from './storage';
 
 const QUEUE_KEY = 'dot.teamSyncQueue.v1';
+const E2EE_PUB_PREFIX = 'dot.e2eePub.v1.';
 
 function resolveCloud(s: Settings) {
   const url = (CENTRAL_SUPABASE_URL || s.teamSupabaseUrl || '').trim().replace(/\/+$/, '');
@@ -82,9 +83,48 @@ function buildCallJson(call: CallRecord) {
   };
 }
 
+async function getCachedPubKey(companyCode: string): Promise<string | null> {
+  try {
+    return await AsyncStorage.getItem(E2EE_PUB_PREFIX + companyCode.trim().toUpperCase());
+  } catch {
+    return null;
+  }
+}
+
+async function setCachedPubKey(companyCode: string, pubKey: string | null | undefined): Promise<void> {
+  if (!pubKey?.trim()) return;
+  try {
+    await AsyncStorage.setItem(E2EE_PUB_PREFIX + companyCode.trim().toUpperCase(), pubKey.trim());
+  } catch {}
+}
+
+async function encryptCallForTeam(pubKey: string, callJson: ReturnType<typeof buildCallJson>) {
+  const enc = await CR.encryptE2EE(pubKey, JSON.stringify(callJson));
+  return {
+    call_id: callJson.call_id,
+    contact_name: null,
+    title: 'Encrypted call',
+    direction: callJson.direction,
+    started_at: callJson.started_at,
+    duration_ms: callJson.duration_ms,
+    summary_text: `E2EE1:${JSON.stringify(enc)}`,
+    budget: null,
+    property_type: null,
+    location: null,
+    follow_up: null,
+    key_points: [],
+    decisions: [],
+    action_items: [],
+    open_questions: [],
+    transcript: '',
+    segments: [],
+  };
+}
+
 async function rpcSync(s: Settings, call: CallRecord | null): Promise<void> {
   const { url, key } = resolveCloud(s);
   const hwId = await ensureHwId(s);
+  const code = s.teamCompanyCode.trim().toUpperCase();
   let deviceId = s.teamDeviceId.trim().toUpperCase();
   if (!deviceId) {
     const acc = await CR.accessStatus().catch(() => null);
@@ -94,6 +134,16 @@ async function rpcSync(s: Settings, call: CallRecord | null): Promise<void> {
       await saveSettings({ teamDeviceId: deviceId }).catch(() => {});
     }
   }
+  let payloadCall: Record<string, unknown> | null = null;
+  if (call) {
+    let pubKey = await getCachedPubKey(code);
+    if (!pubKey) {
+      await rpcSync(s, null);
+      pubKey = await getCachedPubKey(code);
+    }
+    const raw = buildCallJson(call);
+    payloadCall = pubKey ? await encryptCallForTeam(pubKey, raw) : raw;
+  }
   const res = await fetch(`${url}/rest/v1/rpc/dot_device_sync`, {
     method: 'POST',
     headers: {
@@ -102,11 +152,11 @@ async function rpcSync(s: Settings, call: CallRecord | null): Promise<void> {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      p_company_code: s.teamCompanyCode.trim().toUpperCase(),
+      p_company_code: code,
       p_device_id: deviceId,
       p_hw_id: hwId,
       p_agent_name: s.teamAgentName.trim(),
-      p_call: call ? buildCallJson(call) : null,
+      p_call: payloadCall,
     }),
   });
   if (!res.ok) {
@@ -117,6 +167,10 @@ async function rpcSync(s: Settings, call: CallRecord | null): Promise<void> {
     } catch {}
     throw new Error(msg);
   }
+  try {
+    const j = await res.json();
+    if (j?.e2ee_public_key) await setCachedPubKey(code, j.e2ee_public_key);
+  } catch {}
 }
 
 export async function syncCallToTeam(call: CallRecord, s: Settings): Promise<boolean> {
