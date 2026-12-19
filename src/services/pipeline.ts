@@ -7,6 +7,7 @@ import { CR, type Recording } from '../native/CallRecorder';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { labeledTranscript } from './speakerNames';
 import { syncCallDigest } from './callDigest';
+import { syncCallToTeam } from './teamSync';
 import { Reminders } from '../native/Reminders';
 import { parseReminderTime, reminderFields } from './reminderFields';
 
@@ -193,6 +194,7 @@ async function writeNotes(call: CallRecord, settings: Awaited<ReturnType<typeof 
     summaryEngine: GEMINI_MODEL_LABELS[settings.googleModel] ?? 'Gemini 3.5 Flash-Lite',
   });
   void syncCallDigest();
+  void syncCallToTeam(current, settings);
   void maybeAutoScheduleReminder(current, ai.followUp);
 }
 
@@ -321,6 +323,7 @@ async function runPipeline(callId: string): Promise<void> {
     // 3. Done — update local digest and mark done
     await update(call, { status: 'done', progress: undefined });
     void syncCallDigest();
+    void syncCallToTeam(call, settings);
   } catch (e: any) {
     await update(call, { status: 'error', progress: undefined, error: e.message ?? String(e) });
   }

@@ -59,6 +59,11 @@ export type Settings = {
   speakConsent: boolean;
   preferShizuku: boolean;
   onboarded: boolean;
+  teamMode: 'solo' | 'team';
+  teamSupabaseUrl: string;
+  teamSupabaseKey: string;
+  teamCompanyCode: string;
+  teamAgentName: string;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -82,6 +87,11 @@ export const DEFAULT_SETTINGS: Settings = {
   speakConsent: true,
   preferShizuku: true,
   onboarded: false,
+  teamMode: 'solo',
+  teamSupabaseUrl: '',
+  teamSupabaseKey: '',
+  teamCompanyCode: '',
+  teamAgentName: '',
 };
 
 const CALLS_KEY = 'calls.v1';
